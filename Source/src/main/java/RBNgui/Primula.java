@@ -365,6 +365,7 @@ public class Primula {
 				rbn = null;
 				rbnfile = null;
 				showMessage(ex.toString());
+				return;
 			}
 		}
 
@@ -639,8 +640,10 @@ public class Primula {
 		this.scriptName = scriptName;
 	}
 
+	/** Python environment for GNN models (its folder or bin/python); call before loading the RBN */
 	public void setPythonHome(String pythonHome) {
 		this.pythonHome = pythonHome;
+		PyManager.JepManager.setPythonHome(pythonHome);
 	}
 
 	public String getScriptPath() {
