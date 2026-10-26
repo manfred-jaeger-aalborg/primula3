@@ -1,124 +1,143 @@
 package RBNgui;
 
+import PyManager.JepManager;
+
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.*;
+import java.io.File;
 
-public class GNNSettings extends JFrame implements ActionListener, MouseListener, KeyListener {
+/**
+ * Settings for GNN models (COMPUTEWITHTORCH): the Python environment with
+ * jep and torch. The environment is used right away and saved for later
+ * runs, also by the command line (see JepManager.getPythonHome).
+ */
+public class GNNSettings extends JFrame implements ActionListener {
 
-    private JTextField pythonHomePath;
-    private JTextField modelPath;
-    private JTextField pathField3;
-    private JButton saveButton;
-    private JButton cancelButton;
-    private JButton browseButton1;
-    private JButton browseButton2;
-    private JButton browseButton3;
-    private Primula myprimula;
-
+    private final Primula myprimula;
+    private final JTextField pythonHomePath = new JTextField(36);
+    private final JLabel status = new JLabel();
+    private final JLabel current = new JLabel();
+    private final JButton browseButton = new JButton("Browse...");
+    private final JButton saveButton = new JButton("Save");
+    private final JButton removeButton = new JButton("Remove saved");
+    private final JButton closeButton = new JButton("Close");
 
     public GNNSettings(Primula primula) {
         myprimula = primula;
-        this.setVisible(true);
 
         setTitle("GNN Settings");
-        setSize(600, 250);
-        setLayout(new GridLayout(4, 3));
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
 
-        pythonHomePath = new JTextField();
-        modelPath = new JTextField();
-        pathField3 = new JTextField();
-        saveButton = new JButton("Save");
-        cancelButton = new JButton("Cancel");
-        browseButton1 = new JButton("Browse...");
-        browseButton2 = new JButton("Browse...");
-        browseButton3 = new JButton("Browse...");
+        JPanel envPanel = new JPanel(new BorderLayout(6, 0));
+        envPanel.add(new JLabel("Python environment:"), BorderLayout.WEST);
+        envPanel.add(pythonHomePath, BorderLayout.CENTER);
+        envPanel.add(browseButton, BorderLayout.EAST);
 
-        add(new JLabel("Python home:"));
-        add(pythonHomePath);
-        add(browseButton1);
-        add(new JLabel("Model path:"));
-        add(modelPath);
-        add(browseButton2);
-        add(new JLabel("Path 3:"));
-        add(pathField3);
-        add(browseButton3);
-        add(saveButton);
-        add(cancelButton);
+        JPanel infoPanel = new JPanel(new GridLayout(2, 1, 0, 4));
+        infoPanel.add(status);
+        infoPanel.add(current);
 
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(removeButton);
+        buttons.add(saveButton);
+        buttons.add(closeButton);
+
+        JPanel content = new JPanel(new BorderLayout(0, 8));
+        content.setBorder(BorderFactory.createEmptyBorder(10, 10, 6, 10));
+        content.add(new JLabel("<html>Folder of the Python environment with jep and torch "
+                + "(e.g. ~/miniconda3/envs/torch), or its bin/python.</html>"), BorderLayout.NORTH);
+        JPanel middle = new JPanel(new BorderLayout(0, 8));
+        middle.add(envPanel, BorderLayout.NORTH);
+        middle.add(infoPanel, BorderLayout.CENTER);
+        content.add(middle, BorderLayout.CENTER);
+        content.add(buttons, BorderLayout.SOUTH);
+        setContentPane(content);
+
+        browseButton.addActionListener(this);
         saveButton.addActionListener(this);
-        cancelButton.addActionListener(this);
-        browseButton1.addActionListener(this);
-        browseButton2.addActionListener(this);
-        browseButton3.addActionListener(this);
+        removeButton.addActionListener(this);
+        closeButton.addActionListener(this);
+        pythonHomePath.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { checkEnvironment(); }
+            public void removeUpdate(DocumentEvent e) { checkEnvironment(); }
+            public void changedUpdate(DocumentEvent e) { checkEnvironment(); }
+        });
 
-        pythonHomePath.addKeyListener(this);
-        modelPath.addKeyListener(this);
-        pathField3.addKeyListener(this);
-        saveButton.addMouseListener(this);
-        cancelButton.addMouseListener(this);
+        String home = JepManager.getPythonHome();
+        pythonHomePath.setText(home != null ? home : "");
+        checkEnvironment();
+        showCurrent();
+
+        pack();
+        setLocationRelativeTo(null);
+        setVisible(true);
+    }
+
+    /* Shows whether the entered environment has jep; returns the jep library or null */
+    private File checkEnvironment() {
+        String text = pythonHomePath.getText().trim();
+        File lib = null;
+        if (text.isEmpty())
+            setStatus("No environment set: GNN models cannot be loaded.", false);
+        else {
+            File env = JepManager.normalizePythonHome(text);
+            if (!env.isDirectory())
+                setStatus("This folder does not exist.", false);
+            else if ((lib = JepManager.findJepLibrary(env)) == null)
+                setStatus("No jep found in this environment (install it with: pip install jep).", false);
+            else
+                setStatus("jep found: " + lib.getPath(), true);
+        }
+        saveButton.setEnabled(lib != null);
+        return lib;
+    }
+
+    private void setStatus(String text, boolean ok) {
+        status.setText(text);
+        status.setForeground(ok ? new Color(0, 120, 0) : new Color(180, 0, 0));
+    }
+
+    private void showCurrent() {
+        String home = JepManager.getPythonHome();
+        String text = "In use: " + (home != null ? home + " (" + JepManager.getPythonHomeSource() + ")" : "none");
+        String loaded = JepManager.getInitializedPythonHome();
+        if (JepManager.isJepInitialized() && loaded != null && !loaded.equals(home))
+            text += " - jep is already loaded from " + loaded + ": restart PRIMULA to switch";
+        current.setText("<html>" + text + "</html>");
     }
 
     @Override
     public void actionPerformed(ActionEvent e) {
-        if (e.getSource() == saveButton) {
-            String path1 = pythonHomePath.getText();
-            String path2 = modelPath.getText();
-            String path3 = pathField3.getText();
-            System.out.println("Saved paths");
-
-            // Add logic
-        } else if (e.getSource() == cancelButton) {
-            System.out.println("Operation cancelled.");
-            pythonHomePath.setText("");
-            modelPath.setText("");
-            pathField3.setText("");
-        } else if (e.getSource() == browseButton1) {
-            JFileChooser fileChooser = new JFileChooser();
+        Object source = e.getSource();
+        if (source == browseButton) {
+            JFileChooser fileChooser = new JFileChooser(pythonHomePath.getText().trim());
             fileChooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
-            int returnValue = fileChooser.showOpenDialog(null);
-            if (returnValue == JFileChooser.APPROVE_OPTION) {
+            fileChooser.setFileHidingEnabled(false);
+            if (fileChooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
                 pythonHomePath.setText(fileChooser.getSelectedFile().getPath());
-            }
-        } else if (e.getSource() == browseButton2) {
-            JFileChooser fileChooser = new JFileChooser();
-            fileChooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
-            int returnValue = fileChooser.showOpenDialog(null);
-            if (returnValue == JFileChooser.APPROVE_OPTION) {
-                modelPath.setText(fileChooser.getSelectedFile().getPath());
-            }
-        } else if (e.getSource() == browseButton3) {
-            JFileChooser fileChooser = new JFileChooser();
-            fileChooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
-            int returnValue = fileChooser.showOpenDialog(null);
-            if (returnValue == JFileChooser.APPROVE_OPTION) {
-                pathField3.setText(fileChooser.getSelectedFile().getPath());
-            }
         }
+        else if (source == saveButton && checkEnvironment() != null) {
+            String home = JepManager.normalizePythonHome(pythonHomePath.getText().trim()).getPath();
+            myprimula.setPythonHome(home);
+            JepManager.savePythonHome(home);
+            pythonHomePath.setText(home);
+            showCurrent();
+            String env = System.getenv("PYTHON_PRIMULA");
+            if (env != null && !env.isEmpty() && !env.equals(home))
+                JOptionPane.showMessageDialog(this, "Saved. Note: the PYTHON_PRIMULA environment variable is set ("
+                        + env + "),\nso when PRIMULA starts it is used instead of the saved setting.");
+        }
+        else if (source == removeButton) {
+            JepManager.savePythonHome(null);
+            myprimula.setPythonHome(null);
+            String home = JepManager.getPythonHome();
+            pythonHomePath.setText(home != null ? home : "");
+            showCurrent();
+        }
+        else if (source == closeButton)
+            dispose();
     }
-
-    @Override
-    public void keyTyped(KeyEvent e) {}
-
-    @Override
-    public void keyPressed(KeyEvent e) {}
-
-    @Override
-    public void keyReleased(KeyEvent e) {}
-
-    @Override
-    public void mouseClicked(MouseEvent e) {}
-
-    @Override
-    public void mousePressed(MouseEvent e) {}
-
-    @Override
-    public void mouseReleased(MouseEvent e) {}
-
-    @Override
-    public void mouseEntered(MouseEvent e) {}
-
-    @Override
-    public void mouseExited(MouseEvent e) {}
 }
