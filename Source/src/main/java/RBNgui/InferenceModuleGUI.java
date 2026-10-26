@@ -1600,7 +1600,7 @@ public class InferenceModuleGUI extends JFrame implements Observer, ActionListen
      */
     private void addQueryAtoms(Rel rel,int[] tuple) {
         GroundAtomList atstoadd = buildAtoms(rel,tuple);
-        Integer idx = inferenceModuleCore.relIndex.get(rel.toString());
+        Integer idx = inferenceModuleCore.relIndex.get(rel.name());
         if (idx != null) {
             inferenceModuleCore.queryatoms.get(rel).add(atstoadd);
         }

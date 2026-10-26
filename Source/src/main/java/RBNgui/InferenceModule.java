@@ -657,7 +657,7 @@ public class InferenceModule implements GradientGraphOptions {
 
 	// this function is to add query atom without the GUI
 	public void addQueryAtoms(Rel rel, GroundAtomList gal) {
-		Integer idx = relIndex.get(rel.toString());
+		Integer idx = relIndex.get(rel.name());
 		if (idx != null) {
 			queryatoms.get(rel).add(gal);
 		}
