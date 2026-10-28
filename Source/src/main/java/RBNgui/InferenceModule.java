@@ -342,7 +342,7 @@ public class InferenceModule implements GradientGraphOptions {
 			idx++;
 		}
 
-		this.numIterGreedyMap = myprimula.getReldata().caseAt(0).inputDomain().domSize();
+		numIterGreedyMap = 0;
 		this.mapSearchAlg = 2;
 	}
 
@@ -474,7 +474,7 @@ public class InferenceModule implements GradientGraphOptions {
 			((GradientGraphO) gg).setSampleSizeScoring(sampleSizeScoring);
 			((GradientGraphO) gg).setLookaheadSearch(lookaheadSearch);
 			((GradientGraphO) gg).setMaxIterSA(maxIterSA);
-			((GradientGraphO) gg).setNumIterGreedyMap(numIterGreedyMap);
+			((GradientGraphO) gg).setNumIterGreedyMap(getNumIterGreedyMap());
 			((GradientGraphO) gg).setScoreNegative(scoreNegative);
 			((GradientGraphO) gg).setCandidateSampleSize(candidateSampleSize);
 			mapthr = new MapThread(this, myprimula, (GradientGraphO) gg);
@@ -1477,7 +1477,9 @@ public class InferenceModule implements GradientGraphOptions {
 	public void setSampleSizeScoring(int sampleSizeScoring) { this.sampleSizeScoring = sampleSizeScoring; }
 
 	public int getNumIterGreedyMap() {
-		return numIterGreedyMap;
+		if (numIterGreedyMap > 0 || myprimula.getReldata() == null)
+			return numIterGreedyMap;
+		return myprimula.getReldata().caseAt(0).inputDomain().domSize();
 	}
 
 	public int getLookaheadSearch() {

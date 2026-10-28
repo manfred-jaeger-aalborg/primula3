@@ -23,6 +23,8 @@ public class MapThread extends GGThread {
 //    private final boolean gnnIntegration;
 	private HashMap<Rel,int[]> bestMapVals;
 	private double[] bestLikelihood;
+	// number of finished restarts, for progress displays
+	private volatile int completedRestarts;
 
     public boolean isSampling;
 	public MapThread(InferenceModule infmodule,
@@ -88,6 +90,7 @@ public class MapThread extends GGThread {
 						onsd.add(result);
 					}
 					mapprobs.setRestarts(currentRestarts);
+					completedRestarts = currentRestarts;
 					mapprobs.notifyObservers();
 
 					currentRestarts++;
@@ -114,6 +117,14 @@ public class MapThread extends GGThread {
 //		createInputs(onsd, path);
 
         this.isSampling = false;
+	}
+
+	public int getCompletedRestarts() {
+		return completedRestarts;
+	}
+
+	public GradientGraphO getGG() {
+		return gg;
 	}
 
 	public void setRunning(boolean r){

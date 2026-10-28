@@ -36,6 +36,17 @@ import java.io.*;
 
 public class LearnThread extends GGThread {
 
+	// Status for progress displays
+	private volatile int completedRestarts;
+	private volatile double bestLogLik = Double.NEGATIVE_INFINITY;
+	private volatile int iteration;
+	private volatile double currentObjective = Double.NaN;
+
+	public int getCompletedRestarts() { return completedRestarts; }
+	public double getBestLogLik() { return bestLogLik; }
+	public int getIteration() { return iteration; }
+	public double getCurrentObjective() { return currentObjective; }
+
 	Primula myprimula;
 	LearnModule myLearnModule;
 
@@ -214,6 +225,8 @@ public class LearnThread extends GGThread {
 			long beforerestarts = System.currentTimeMillis();
 			while (!isstopped() && (rest < myLearnModule.getRestarts() || myLearnModule.getRestarts() == -1)){
 				System.out.println("# ***** RESTART **********");
+				iteration = 0;
+				currentObjective = Double.NaN;
 				/* 
 				 * The RelStruc A only is needed for the case of learning NumRels
 				 * In this case, only a single input domain is allowed, and alldata.caseAt(0) returns
@@ -253,8 +266,10 @@ public class LearnThread extends GGThread {
 						paramvals[i] = results[i];
 					paramvals[paramvals.length-1]=results[results.length-1];
 					parammodel.setEstimates(paramvals);
+					bestLogLik = currentbestlik;
 				}
 				rest++;
+				completedRestarts = rest;
 				myLearnModule.showRestarts(""+rest);
 			} // while (!isstopped() && (rest < myLearnModule.getRestarts() 
 
@@ -545,6 +560,8 @@ public class LearnThread extends GGThread {
 			}
 		
 
+			iteration = itcount;
+			currentObjective = epochobj;
 			lastobj = epochobj;
 			beforeepochparamvals = newparamvals.clone();
 			isfirstloop = false;
