@@ -65,36 +65,14 @@ public class GGAtomMaxNode extends GGAtomNode{
 	}
 
 	public void setCurrentInst(int currentInst) {
+		if (currentInst == this.currentInst)
+			return;
 		this.currentInst = currentInst;
-
 		// if the atom is a GNN element to update, we change the entry of the matrix
-		// this speeds up the inference, otherwise we have to rewrite the entire matrix at every new inst
 		for (GGCPMNode parent : parents) {
-			if (parent instanceof GGGnnNode gnn) {
+			if (parent instanceof GGGnnNode gnn)
 				gnn.setCurrentInstPy(currentInst, this);
-				break;
-			}
 		}
-	}
-
-//			for (GGCPMNode parent : parents) {
-//			GGGnnNode p = isGnnNode(parent);
-//			if (p != null) {
-//				p.setCurrentInstPy(currentInst, this);
-//				break;
-//			}
-//		}
-
-	// recursive check
-	private GGGnnNode isGnnNode(GGCPMNode node) {
-		for (GGCPMNode parent : node.parents) {
-			if (parent instanceof GGGnnNode) {
-				return (GGGnnNode) parent;
-			} else if (isGnnNode(parent) != null) {
-				return (GGGnnNode) parent;
-			}
-		}
-		return null;
 	}
 
 	///* A value that represents the contribution of this node with its
