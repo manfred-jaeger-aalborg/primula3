@@ -476,11 +476,10 @@ public class GGGnnNode extends GGCPMNode {
 
         double[] result = null;
 
-        // inputs that depend on sampled atoms: write the values of sample sno into the matrices
-        if (this.depends_on_sample) {
-            resolveNaNEntries(sno);
+        // inputs that depend on sampled atoms, or on MAP atoms inside a formula (e.g. attr0(n)*F(n)),
+        // are written when the node is evaluated: MAP updates only plain atom inputs in place
+        if (resolveNaNEntries(sno))
             inputVersion++;
-        }
 
         if (cpmgnn instanceof CatGnn) {
             if (isCacheValid()) {
@@ -529,8 +528,8 @@ public class GGGnnNode extends GGCPMNode {
 
         // update matrices with the current sno so that NaN entries
         // (child nodes) are resolved against the correct sample
-        resolveNaNEntries(sno);
-        inputVersion++;
+        if (resolveNaNEntries(sno))
+            inputVersion++;
 
         Object[] outres = gnnPy.GGevaluate_gnnGradients(sno, A, inst, cpmgnn, this);
         @SuppressWarnings("unchecked")
@@ -560,12 +559,15 @@ public class GGGnnNode extends GGCPMNode {
     // used to update only the elements that are NaN in the matrices
     // when computing the gradients, the new elements are not updated like MAP
     // we need to call the evaluate function
-    private void resolveNaNEntries(Integer sno) {
-        resolveNaNNodes(sno);
-        resolveNaNEdgeAttrs(sno);
+    /* returns true if a value in the matrices changed */
+    private boolean resolveNaNEntries(Integer sno) {
+        boolean nodes = resolveNaNNodes(sno);
+        boolean edgeAttrs = resolveNaNEdgeAttrs(sno);
+        return nodes || edgeAttrs;
     }
 
-    private void resolveNaNNodes(Integer sno) {
+    private boolean resolveNaNNodes(Integer sno) {
+        boolean changed = false;
         for (TorchInputSpecs spec : cpmgnn.getGnnInputs()) {
             String pftype = spec.getType();
             Map<String, EvalEntry> nanEntries = evalOfNodesByType.get(pftype);
@@ -583,23 +585,25 @@ public class GGGnnNode extends GGCPMNode {
 
             for (EvalEntry entry : nanEntries.values()) {
                 double value = resolveEvalValue(entry, sno);
-                if (Double.isNaN(value)) continue;
-
-                int argNode = entry.argNodes().get(0)[0];
                 int pfIdx = (int) entry.probFormIdx();
                 Rel r = nodeAttrs.get(pfIdx);
+                // NaN: not evaluable yet; a negative categorical value: a MAP atom without a value yet
+                if (Double.isNaN(value) || (r instanceof CatRel && value < 0)) continue;
 
+                int argNode = entry.argNodes().get(0)[0];
                 if (argNode < 0) {
                     for (int row = 0; row < mat.length; row++)
-                        writeFeatureCell(mat, row, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
+                        changed |= writeFeatureCell(mat, row, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
                 } else {
-                    writeFeatureCell(mat, argNode, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
+                    changed |= writeFeatureCell(mat, argNode, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
                 }
             }
         }
+        return changed;
     }
 
-    private void resolveNaNEdgeAttrs(Integer sno) {
+    private boolean resolveNaNEdgeAttrs(Integer sno) {
+        boolean changed = false;
         for (TorchInputSpecs spec : cpmgnn.getGnnInputs()) {
             String pftype = spec.getType();
             Map<String, EvalEntry> nanEntries = evalOfEdgeAttrByType.get(pftype);
@@ -617,22 +621,22 @@ public class GGGnnNode extends GGCPMNode {
 
             for (EvalEntry entry : nanEntries.values()) {
                 double value = resolveEvalValue(entry, sno);
-                if (Double.isNaN(value)) continue;
-
                 int pfIdx = (int) entry.probFormIdx();
                 Rel r = edgeAttrs.get(pfIdx);
-                int[] endpoints = entry.argNodes().get(0);
+                if (Double.isNaN(value) || (r instanceof CatRel && value < 0)) continue;
 
+                int[] endpoints = entry.argNodes().get(0);
                 if (endpoints.length < 2 || endpoints[0] < 0) {
                     for (int row = 0; row < mat.length; row++)
-                        writeFeatureCell(mat, row, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
+                        changed |= writeFeatureCell(mat, row, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
                 } else {
                     int edgeRow = findEdgeRow(edgeKey, endpoints[0], endpoints[1]);
                     if (edgeRow >= 0)
-                        writeFeatureCell(mat, edgeRow, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
+                        changed |= writeFeatureCell(mat, edgeRow, startIndices[pfIdx], value, r, cpmgnn.isOneHotEncoding());
                 }
             }
         }
+        return changed;
     }
 
     private int[] computeStartIndices(List<Rel> attrs) {
@@ -978,20 +982,25 @@ public class GGGnnNode extends GGCPMNode {
     }
 
 
-    private void writeFeatureCell(double[][] mat, int row, int colOffset, double value, Rel rel, boolean oneHot) {
+    /* returns true if the cell (or one-hot slice) changed */
+    private boolean writeFeatureCell(double[][] mat, int row, int colOffset, double value, Rel rel, boolean oneHot) {
         double[] matRow = mat[row];
-        if (rel instanceof CatRel) {
-            if (oneHot) {
-                int numVals = (int) rel.numvals();
-                Arrays.fill(matRow, colOffset, colOffset + numVals, 0.0);
-                matRow[colOffset + (int) value] = 1.0;
-            } else {
-                matRow[colOffset] = value;
+        if (rel instanceof CatRel && oneHot) {
+            boolean changed = false;
+            for (int k = 0; k < (int) rel.numvals(); k++) {
+                double cell = (k == (int) value) ? 1.0 : 0.0;
+                if (matRow[colOffset + k] != cell) {
+                    matRow[colOffset + k] = cell;
+                    changed = true;
+                }
             }
-        } else {
-            // BoolRel or numeric
-            matRow[colOffset] = value;
+            return changed;
         }
+        // categorical without one-hot, BoolRel or numeric
+        if (matRow[colOffset] == value)
+            return false;
+        matRow[colOffset] = value;
+        return true;
     }
 
     private int findEdgeRow(String pftype, int src, int dst) {
