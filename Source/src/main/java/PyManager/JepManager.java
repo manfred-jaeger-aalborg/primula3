@@ -106,6 +106,21 @@ public class JepManager {
         return initializedHome;
     }
 
+    /** The version of jep installed in a Python environment (from jep/version.py), or null if jep is not there */
+    public static String getJepVersion(File env) {
+        File lib = findJepLibrary(env);
+        if (lib == null)
+            return null;
+        try {
+            for (String line : java.nio.file.Files.readAllLines(new File(lib.getParentFile(), "version.py").toPath()))
+                if (line.startsWith("__VERSION__"))
+                    return line.substring(line.indexOf('=') + 1).trim().replaceAll("['\"]", "");
+        } catch (IOException e) {
+            // jep without version.py: version unknown
+        }
+        return "unknown";
+    }
+
     /** Whether an RBN file calls PyTorch (COMPUTEWITHTORCH), ignoring % comments */
     public static boolean usesTorch(File rbnFile) throws IOException {
         try (BufferedReader in = new BufferedReader(new FileReader(rbnFile))) {
