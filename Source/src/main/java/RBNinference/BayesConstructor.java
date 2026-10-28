@@ -1074,7 +1074,7 @@ public class BayesConstructor extends java.lang.Object {
 		if (node instanceof ComplexBNGroundAtomNode) typeofnode = 0;
 		else typeofnode = 1;
 		SimpleBNNode newnode;
-		double[][] cpt = new double[2][1];
+		double[][] cpt = new double[1][2];  // no parents: one row, P(false) and P(true)
 		cpt[0][0] = 1-((ProbFormConstant)node.cpmodel).cval;
 		cpt[0][1] = ((ProbFormConstant)node.cpmodel).cval;
 

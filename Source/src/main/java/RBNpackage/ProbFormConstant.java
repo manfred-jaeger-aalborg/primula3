@@ -231,8 +231,8 @@ public class ProbFormConstant extends CPModel implements ProbForm
 	{			
 		
 		Object[] result = new Object[2];
-		
-		if (paramname != "" && !useCurrentCvals && params.get(paramname)!=null)
+
+		if (paramname != "" && !useCurrentCvals && params != null && params.get(paramname)!=null)
 			result[0]=Double.NaN;
 		else 
 			result[0]= cval;
@@ -338,7 +338,7 @@ public class ProbFormConstant extends CPModel implements ProbForm
 	}
 	
 	public void setCvals(String paramname, double val) {
-		if (paramname==this.paramname)
+		if (paramname != null && paramname.equals(this.paramname))
 			cval=val;
 	}
 	
