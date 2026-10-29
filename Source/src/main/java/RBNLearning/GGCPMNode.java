@@ -311,6 +311,10 @@ public abstract class GGCPMNode extends GGNode{
 		myindicator = mind;
 	}
 
+	public GGAtomNode getMyindicator(){
+		return myindicator;
+	}
+
 	//	public boolean dependsOn(int param){
 	//		return dependsOnParam[param];
 	//	}

@@ -656,6 +656,124 @@ public class GradientGraphO extends GradientGraph{
 	}
 
 
+	/**
+	 * Writes the graph in the Graphviz DOT format, with an arrow from each node to the
+	 * nodes it is computed from; atoms are named with the object names of A. MAP atoms,
+	 * atoms observed in the data and unobserved (sampled) atoms have their own shape and color,
+	 * both as leaves and as the nodes below the likelihood that compute their probability.
+	 * With showGrounding, the other nodes also show their ground formula, or the atoms
+	 * they depend on if the formula is long. View it with: dot -Tpdf gg.dot -o gg.pdf
+	 */
+	public void writeDot(java.io.File out, RelStruc A, boolean showGrounding) throws java.io.IOException {
+		Map<GGNode,Integer> ids = new IdentityHashMap<>();
+		Deque<GGNode> todo = new ArrayDeque<>();
+		StringBuilder sb = new StringBuilder("digraph GradientGraph {\n  rankdir=TB;\n  node [fontsize=10];\n");
+		// the ground formula of each node, from the keys of allNodes ("[uganame_]i.j.formula")
+		Map<GGNode,String> grounding = new IdentityHashMap<>();
+		java.util.regex.Pattern caseno = java.util.regex.Pattern.compile("(^|_)\\d+\\.\\d+\\.");
+		for (Map.Entry<String,GGCPMNode> e : allNodes.entrySet()) {
+			java.util.regex.Matcher m = caseno.matcher(e.getKey());
+			String formula = (m.find() ? e.getKey().substring(m.end()) : e.getKey()).replaceAll("\\s+", " ").trim();
+			grounding.merge(e.getValue(), formula, (a, b) -> a.length() <= b.length() ? a : b);
+		}
+		ids.put(llnode, 0);
+		todo.push(llnode);
+		while (!todo.isEmpty()) {
+			GGNode n = todo.pop();
+			String label = n.getClass().getSimpleName().replace("GG", "").replace("Node", "");
+			String shape = "ellipse";
+			String fill = null;
+			GGAtomNode atom = null;   // the atom of an atom node, or of the uga node of an atom
+			if (n instanceof GGAtomNode an) {
+				label = an.myatom().asString(A);
+				atom = an;
+			} else if (n instanceof GGConstantNode cn) {
+				label = cn.paramname() != null ? cn.paramname() : "Constant";
+				shape = "plaintext";
+			} else if (n instanceof GGCPMNode cpm && cpm.isuga()) {
+				label += "\\n" + atomWithNames(cpm.getMyatom(), A);
+				atom = cpm.getMyindicator();
+				if (atom == null) {   // observed in the data
+					shape = "note";
+					fill = "#c7e9c0";
+				}
+			}
+			if (atom instanceof GGAtomMaxNode) {
+				shape = "box";
+				fill = "#c6dbef";
+			} else if (atom instanceof GGAtomSumNode) {
+				shape = "hexagon";
+				fill = "#fdd0a2";
+			}
+			if (fill == null && (n.children == null || n.children.stream().allMatch(Objects::isNull)))
+				fill = "gray90";   // other leaves
+			String formula = grounding.get(n);
+			boolean showFormula = showGrounding && formula != null && atom == null && fill == null && !(n instanceof GGConstantNode);
+			if (showFormula)
+				label += "\\n" + (formula.length() <= 40 ? formula : "on " + abbreviate(atomsBelow(n, A), 40));
+			sb.append("  n").append(ids.get(n)).append(" [label=\"").append(label.replace("\"", "'"))
+					.append("\", shape=").append(shape);
+			if (fill != null)
+				sb.append(", style=filled, fillcolor=\"").append(fill).append("\"");
+			sb.append("];\n");
+			if (n.children == null)
+				continue;
+			for (GGNode c : n.children) {
+				if (c == null)
+					continue;
+				if (!ids.containsKey(c)) {
+					ids.put(c, ids.size());
+					todo.push(c);
+				}
+				sb.append("  n").append(ids.get(n)).append(" -> n").append(ids.get(c)).append(";\n");
+			}
+		}
+		sb.append("  subgraph cluster_legend { label=\"Atoms\"; fontsize=10; style=dashed;\n")
+				.append("    lmap [label=\"MAP\", shape=box, style=filled, fillcolor=\"#c6dbef\"];\n")
+				.append("    ldata [label=\"Data\", shape=note, style=filled, fillcolor=\"#c7e9c0\"];\n")
+				.append("    lsum [label=\"Unobserved\", shape=hexagon, style=filled, fillcolor=\"#fdd0a2\"];\n")
+				.append("    lmap -> ldata -> lsum [style=invis];\n  }\n");
+		sb.append("}\n");
+		java.nio.file.Files.writeString(out.toPath(), sb);
+	}
+
+	/* The atoms of the atom nodes below n, e.g. "LandUse(F1), LandUse(F2)" */
+	private static String atomsBelow(GGNode n, RelStruc A) {
+		Set<String> atoms = new TreeSet<>(Comparator.comparing(String::length).thenComparing(Comparator.naturalOrder()));
+		Set<GGNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+		Deque<GGNode> todo = new ArrayDeque<>(List.of(n));
+		while (!todo.isEmpty()) {
+			GGNode m = todo.pop();
+			if (!seen.add(m))
+				continue;
+			if (m instanceof GGAtomNode an)
+				atoms.add(an.myatom().asString(A));
+			else if (m.children != null)
+				for (GGNode c : m.children)
+					if (c != null)
+						todo.push(c);
+		}
+		return atoms.isEmpty() ? "no atoms" : String.join(", ", atoms);
+	}
+
+	private static String abbreviate(String s, int max) {
+		return s.length() <= max ? s : s.substring(0, max - 3) + "...";
+	}
+
+	/* "LandUse(2)" -> "LandUse(F1)" */
+	private static String atomWithNames(String atom, RelStruc A) {
+		int open = atom.indexOf('(');
+		if (open < 0 || !atom.endsWith(")") || open + 1 == atom.length() - 1)
+			return atom;
+		try {
+			int[] args = Arrays.stream(atom.substring(open + 1, atom.length() - 1).split(","))
+					.mapToInt(a -> Integer.parseInt(a.trim())).toArray();
+			return atom.substring(0, open) + A.namesAt(args);
+		} catch (RuntimeException e) {
+			return atom;
+		}
+	}
+
 	public double[] currentLikelihood(){
 		return llnode.likelihood();
 	}
@@ -2049,7 +2167,8 @@ public class GradientGraphO extends GradientGraph{
 			return currentllratio;
 		}
 
-		System.out.println(depthS + "current ratio: " + currentllratio);
+		if (myggoptions.ggverbose())
+			System.out.println(depthS + "current ratio: " + currentllratio);
 
 		// Add all selected atoms to alreadyflipped (so recursive steps won't reuse them)
 		for (GGAtomMaxNode sel : selected) alreadyflipped.add(sel);
@@ -2270,7 +2389,15 @@ public class GradientGraphO extends GradientGraph{
 		return avgEnergyDiff * 10; // Start with temp ~10x average energy change
 	}
 
+	/* Status of the running mapInference for progress displays: search iteration and
+	 * current log-likelihood of this restart (NaN before the first evaluation)
+	 */
+	public volatile int mapIteration;
+	public volatile double mapCurrentLogLik = Double.NaN;
+
 	public double mapInference(GGThread mythread) throws RBNNaNException{
+		mapIteration = 0;
+		mapCurrentLogLik = Double.NaN;
 		boolean terminate = false;
 		double score = 0;
 		double oldll = 0;
@@ -2324,6 +2451,8 @@ public class GradientGraphO extends GradientGraph{
 				System.out.println("starting from the top ..." + itcount);
 			evaluateLikelihoodAndPartDerivs(true);
 			oldll=currentLogLikelihood();
+			mapIteration = itcount;
+			mapCurrentLogLik = oldll;
 
 			if (myggoptions.ggverbose())
 				System.out.println("log-likelihood= " + oldll);
