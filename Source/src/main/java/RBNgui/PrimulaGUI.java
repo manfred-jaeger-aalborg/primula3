@@ -67,6 +67,7 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
      */
 
     private JMenuItem gnnSettingsModule = new JMenuItem("GNN settings");
+    private JMenuItem memorySettings = new JMenuItem("Memory settings");
 
 //	private JMenuItem loadOrdered     = new JMenuItem("Create OrderedStruc");
     /**
@@ -258,7 +259,7 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
      * @uml.property  name="messages"
      */
     private String messages               = "";
-    private static boolean isGNNSettingsOpen = false;
+    private GNNSettings gnnSettings;
     /**
      * @uml.property  name="strucEdited"
      */
@@ -461,7 +462,8 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
         optionsmenu.add(itemForgetAll);
         optionsmenu.add(syntaxOptions);
         optionsmenu.add(gnnSettingsModule);
-        itemForgetAll.setToolTipText( "Forget the locations of all external software dependencies, i.e. samiam, inflib, ace, etc." );
+        optionsmenu.add(memorySettings);
+        itemForgetAll.setToolTipText( "Forget the locations of all external software dependencies, i.e. samiam, inflib, ace, the Python environment, etc." );
         mb.add(optionsmenu);
         setJMenuBar(mb);
 
@@ -569,6 +571,7 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
         itemabout.addActionListener( this );
 
         gnnSettingsModule.addActionListener(this);
+        memorySettings.addActionListener(this);
 
         //creating the layout
 //		srcLabels.add(rstsrcLabel);
@@ -773,6 +776,7 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
     public void forgetAll(){
         if( primula.myPreferences != null ) primula.myPreferences.forgetAll();
         if( primula.mySamiamManager != null ) primula.mySamiamManager.forgetAll();
+        PyManager.JepManager.savePythonHome( null );
         if( primula.evidenceModule != null ) evidenceModuleGUI.forgetAll();
     }
 
@@ -842,8 +846,10 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
             if (value == JFileChooser.APPROVE_OPTION) {
                 File selectedFile = relmodelFileChooser.getSelectedFile();
                 if (myFilterRBN.accept(selectedFile)) {
-                    primula.loadRBNFunction(selectedFile);
-                    showLoadedRBN();
+                    if (checkPythonForRBN(selectedFile)) {
+                        primula.loadRBNFunction(selectedFile);
+                        showLoadedRBN();
+                    }
                 }
                 else if (myFilterMLN.accept(selectedFile)){
                     File mlnFile = selectedFile;
@@ -1053,8 +1059,10 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
             JOptionPane.showMessageDialog(null,"Primula version 3.0 " + '\n' + "(C) 2025");
         }
         else if (source == gnnSettingsModule) {
-            System.out.println("ciao");
-//            openGNNSettings();
+            openGNNSettings();
+        }
+        else if (source == memorySettings) {
+            openMemorySettings();
         }
     }
 
@@ -1203,12 +1211,67 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
         return primula.myFlagSystemExitEnabled;
     }
 
-//    public void openGNNSettings() {
-//        if (!isGNNSettingsOpen) {
-//            gnnSettings = new GNNSettings(this);
-//            isGNNSettingsOpen = true;
-//        }
-//    }
+    /** Maximum Java heap, saved for the next start (shared with the CLI's config heap) */
+    public void openMemorySettings() {
+        String saved = RBNcli.HeapSetting.getSaved();
+        JSpinner amount = new JSpinner(new SpinnerNumberModel(8, 1, 1024 * 1024, 1));
+        JComboBox<String> unit = new JComboBox<>(new String[]{"GB", "MB"});
+        if (saved != null) {
+            amount.setValue(Integer.parseInt(saved.substring(0, saved.length() - 1)));
+            unit.setSelectedItem(saved.endsWith("m") ? "MB" : "GB");
+        }
+        JPanel sizeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        sizeRow.add(new JLabel("Maximum heap:"));
+        sizeRow.add(amount);
+        sizeRow.add(unit);
+        double ram = RBNcli.HeapSetting.physicalMemoryGB();
+        JPanel panel = new JPanel(new GridLayout(0, 1, 0, 4));
+        panel.add(new JLabel("Memory PRIMULA may use (Java heap). In use now: " + RBNcli.HeapSetting.currentMax()));
+        if (ram > 0)
+            panel.add(new JLabel(String.format("This computer has %.0f GB of RAM", ram)));
+        panel.add(new JLabel("Saved setting: " + (saved == null ? "none (Java default)" : RBNcli.HeapSetting.display(saved))));
+        panel.add(sizeRow);
+        panel.add(new JLabel("Applied when PRIMULA is started again. PRIMULA_HEAP or -Xmx override it."));
+
+        String[] buttons = {"Save", "Use Java default", "Cancel"};
+        int choice = JOptionPane.showOptionDialog(this, panel, "Memory settings", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, buttons, buttons[0]);
+        if (choice == 0) {
+            RBNcli.HeapSetting.save(amount.getValue() + (unit.getSelectedItem().equals("MB") ? "m" : "g"));
+            JOptionPane.showMessageDialog(this, "Saved maximum heap " + RBNcli.HeapSetting.display(RBNcli.HeapSetting.getSaved())
+                    + ". Restart PRIMULA to apply it.");
+        }
+        else if (choice == 1) {
+            RBNcli.HeapSetting.save(null);
+            JOptionPane.showMessageDialog(this, "Removed the saved heap size. Restart PRIMULA to apply it.");
+        }
+    }
+
+    public void openGNNSettings() {
+        if (gnnSettings == null || !gnnSettings.isDisplayable())
+            gnnSettings = new GNNSettings(primula);
+        gnnSettings.toFront();
+    }
+
+    /**
+     * An RBN with a GNN (COMPUTEWITHTORCH) needs a Python environment: if none
+     * is set, asks to open the GNN settings and returns false (do not load).
+     */
+    private boolean checkPythonForRBN(File rbnFile) {
+        try {
+            if (!PyManager.JepManager.usesTorch(rbnFile) || PyManager.JepManager.getPythonHome() != null)
+                return true;
+        } catch (IOException e) {
+            return true; // loading reports the error
+        }
+        int answer = JOptionPane.showConfirmDialog(this,
+                rbnFile.getName() + " contains a GNN (COMPUTEWITHTORCH) and needs a Python environment with jep and torch.\n"
+                        + "Open the GNN settings to set it, then load the RBN again?",
+                "Python environment required", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (answer == JOptionPane.OK_OPTION)
+            openGNNSettings();
+        return false;
+    }
 
     public LearnModuleGUI openLearnModuleGUI(LearnModule lm){
         if(!primula.isLrnModuleOpen){
@@ -1221,8 +1284,11 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
 
     private void loadDefaults() throws RBNIllegalArgumentException {
 
-        String rbninputfilestring = "/home/jaeger/B/Primula/Examples/Water/water_timed.rbn";
-        String rstinputfilestring = "/home/jaeger/B/Primula/Examples/Water/water_int_s.rdef";
+        String rbninputfilestring = "/Users/lz50rg/Dev/primula-workspace/primula3/Examples/WaterPollution/water_pollution_model.rbn";
+        String rstinputfilestring = "/Users/lz50rg/Dev/primula-workspace/primula3/Examples/WaterPollution/simple_subbasin_new.rdef";
+
+//        String rbninputfilestring = "/Users/lz50rg/Documents/papers/LTL-RBN/Neuro-Symbolic-Abstraction-STA/primula/rbn/pollution.rbn";
+//        String rstinputfilestring = "/Users/lz50rg/Documents/papers/LTL-RBN/Neuro-Symbolic-Abstraction-STA/primula/rdef/variant_001.rdef";
 
 
         primula.srsfile = new File(rstinputfilestring);
@@ -1234,6 +1300,27 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
         showLoadedRBN();
     }
 
+    /**
+     * The cross platform look binds copy/cut/paste/select all to Ctrl only:
+     * on macOS also bind them to Cmd in all text components.
+     */
+    private static void addMacClipboardKeys() {
+        if (!System.getProperty("os.name").toLowerCase().startsWith("mac"))
+            return;
+        String[] inputMaps = {"TextField.focusInputMap", "FormattedTextField.focusInputMap",
+                "PasswordField.focusInputMap", "TextArea.focusInputMap",
+                "TextPane.focusInputMap", "EditorPane.focusInputMap"};
+        for (String name : inputMaps) {
+            InputMap im = (InputMap) UIManager.get(name);
+            if (im == null)
+                continue;
+            im.put(KeyStroke.getKeyStroke(KeyEvent.VK_C, InputEvent.META_DOWN_MASK), javax.swing.text.DefaultEditorKit.copyAction);
+            im.put(KeyStroke.getKeyStroke(KeyEvent.VK_V, InputEvent.META_DOWN_MASK), javax.swing.text.DefaultEditorKit.pasteAction);
+            im.put(KeyStroke.getKeyStroke(KeyEvent.VK_X, InputEvent.META_DOWN_MASK), javax.swing.text.DefaultEditorKit.cutAction);
+            im.put(KeyStroke.getKeyStroke(KeyEvent.VK_A, InputEvent.META_DOWN_MASK), javax.swing.text.DefaultEditorKit.selectAllAction);
+        }
+    }
+
     public static void main( String[] args ) throws RBNIllegalArgumentException {
         // cross platform look
         try {
@@ -1242,12 +1329,13 @@ public class PrimulaGUI extends JFrame implements PrimulaUIInt, ActionListener, 
         } catch (ClassNotFoundException | InstantiationException | IllegalAccessException | UnsupportedLookAndFeelException e) {
             e.printStackTrace();
         }
+        addMacClipboardKeys();
         for( String arg : args ){
             if( Primula.STR_OPTION_DEBUG.equals( arg ) ) Primula.FLAG_DEBUG = true;
         }
         PrimulaGUI win = new PrimulaGUI(new Primula());
 		SamiamManager.centerWindow( win );
-//        win.loadDefaults();
+        win.loadDefaults();
 		win.setVisible(true);
     }
 }
