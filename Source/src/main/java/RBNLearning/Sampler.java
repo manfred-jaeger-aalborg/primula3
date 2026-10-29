@@ -50,8 +50,16 @@ public class Sampler{
 	
 	
 	public void makeSampleStruc(PrimulaGUI prGUI){
-		myPrimula = prGUI.primula;
-		BayesConstructor bcons = new BayesConstructor(prGUI, new OneStrucData(), new GroundAtomList());
+		makeSampleStruc(prGUI.primula, new BayesConstructor(prGUI, new OneStrucData(), new GroundAtomList()));
+	}
+
+	/** Same as makeSampleStruc(PrimulaGUI), without a GUI */
+	public void makeSampleStruc(Primula pr){
+		makeSampleStruc(pr, new BayesConstructor(pr.getRBN(), pr.getRels(), new OneStrucData(), new GroundAtomList(), pr));
+	}
+
+	private void makeSampleStruc(Primula pr, BayesConstructor bcons){
+		myPrimula = pr;
 		try{
 			pfnetw = bcons.constructPFNetwork(Primula.OPTION_NOT_EVIDENCE_CONDITIONED,
 					Primula.OPTION_NOT_QUERY_SPECIFIC,
