@@ -288,6 +288,7 @@ public class InferenceModule implements GradientGraphOptions {
 	private int batchSearchSize;
 	private int maxIterSA;
 	private int sampleSizeScoring;
+	private int mapPatience = 1;
 	// the number of iteration for the greedy search algorithm
 	private int numIterGreedyMap;
 	private int lookaheadSearch;
@@ -472,6 +473,7 @@ public class InferenceModule implements GradientGraphOptions {
 			((GradientGraphO) gg).setMapSearchAlg(mapSearchAlg);
 			((GradientGraphO) gg).setBatchSearchSize(batchSearchSize);
 			((GradientGraphO) gg).setSampleSizeScoring(sampleSizeScoring);
+			((GradientGraphO) gg).setMapPatience(mapPatience);
 			((GradientGraphO) gg).setLookaheadSearch(lookaheadSearch);
 			((GradientGraphO) gg).setMaxIterSA(maxIterSA);
 			((GradientGraphO) gg).setNumIterGreedyMap(getNumIterGreedyMap());
@@ -1475,6 +1477,10 @@ public class InferenceModule implements GradientGraphOptions {
 	public int getSampleSizeScoring() { return sampleSizeScoring; }
 
 	public void setSampleSizeScoring(int sampleSizeScoring) { this.sampleSizeScoring = sampleSizeScoring; }
+
+	public int getMapPatience() { return mapPatience; }
+
+	public void setMapPatience(int mapPatience) { this.mapPatience = mapPatience; }
 
 	public int getNumIterGreedyMap() {
 		if (numIterGreedyMap > 0 || myprimula.getReldata() == null)

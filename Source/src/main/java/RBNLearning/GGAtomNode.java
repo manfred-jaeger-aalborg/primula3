@@ -105,8 +105,12 @@ public abstract class GGAtomNode extends GGCPMNode{
 		return myatom;
 	}
 
+	private String myatomString;
+
 	public String getMyatom(){
-		return myatom.asString();
+		if (myatomString == null)
+			myatomString = myatom.asString();
+		return myatomString;
 	}
 	
 	public int inputcaseno(){

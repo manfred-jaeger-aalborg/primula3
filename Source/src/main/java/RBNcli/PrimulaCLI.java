@@ -280,6 +280,9 @@ public class PrimulaCLI {
 		@Option(names = "--scoring-samples", description = "Sample size used to score candidate flips")
 		Integer scoringSamples;
 
+		@Option(names = "--patience", description = "Consecutive non-improving steps before the lookahead search stops (default: 1)")
+		Integer patience;
+
 		@Option(names = "--gg-dot", paramLabel = "FILE",
 				description = "Write the gradient graph in the Graphviz DOT format (view: dot -Tpdf FILE -o gg.pdf)")
 		File ggDot;
@@ -307,6 +310,7 @@ public class PrimulaCLI {
 			if (greedyIters != null) im.setNumIterGreedyMap(greedyIters);
 			if (saIters != null) im.setMaxIterSA(saIters);
 			if (scoringSamples != null) im.setSampleSizeScoring(scoringSamples);
+			if (patience != null) im.setMapPatience(patience);
 
 			s.setGradientGraphDot(ggDot, ggGrounding);
 			List<MapResult> results = s.runMAP(maxSeconds);

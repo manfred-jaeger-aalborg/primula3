@@ -218,7 +218,7 @@ public class GGAtomMaxNode extends GGAtomNode{
 		return !(myatom.rel() instanceof CatRel);
 	}
 	
-	public void setRandomInst() {
-		this.setCurrentInst((int)(Math.random()*myatom.rel().numvals()));
+	public void setRandomInst(Random rng) {
+		this.setCurrentInst(rng.nextInt((int)myatom.rel().numvals()));
 	}
 }

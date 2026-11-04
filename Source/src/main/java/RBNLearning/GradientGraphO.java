@@ -89,18 +89,22 @@ public class GradientGraphO extends GradientGraph{
 	public double cooling_fact;
 	private int batchSearchSize;
 	private int sampleSizeScoring;
+	private int mapPatience = 1;
 	private int lookaheadSearch;
 	private int candidateSampleSize;
 	private boolean scoreNegative;
 
 	private int maxitersa;
-	private final Random samplingRng = new Random();
+	// -Dprimula.map.seed=N makes the MAP search reproducible (random initialization and candidate sampling)
+	private final Random samplingRng = System.getProperty("primula.map.seed") == null ? new Random() : new Random(Long.getLong("primula.map.seed"));
 	static int flipped = 0;
 	static int num_calls = 0;
 	static int callScoring = 0;
 	private Set<GGAtomMaxNode> scoreCache = new HashSet<>();
 //	private PriorityQueue<GGAtomMaxNode> scoredQueue = new PriorityQueue<>(new GGAtomMaxNode_Comparator());
 	private Set<GGAtomMaxNode> scoredQueue = new HashSet<>();
+	private TreeSet<GGAtomMaxNode> rankedAtoms = new TreeSet<>(new GGAtomMaxNode_Comparator());
+	private Set<GGAtomMaxNode> atomsToScore = new LinkedHashSet<>();
 
 	// https://stackoverflow.com/questions/4573123/java-updating-text-in-the-command-line-without-a-new-line
 	private static void printProgress(long startTime, long total, long current) {
@@ -895,7 +899,7 @@ public class GradientGraphO extends GradientGraph{
 		while (!success && !abort){
 			/* First instantiate the Max nodes */
 			for (GGAtomMaxNode mxnode: maxind_as_list()) {
-				mxnode.setRandomInst();
+				mxnode.setRandomInst(samplingRng);
 			}
 			/* Now find initial values for the k Markov chains */
 			for (int k=0;k<numchains && !abortforsum;k++) {
@@ -1818,179 +1822,27 @@ public class GradientGraphO extends GradientGraph{
 				maxDepth,
 				batchSize,
 				candidateSampleSize,
-				keepNeagative,
-				scoredQueue);
+				keepNeagative);
 	}
 
-	// use only one shared queue (slower for the .contains() O(N))
-	public double mapSearchRecursiveNewQueue(GGThread mythread,
-										TreeSet<GGAtomMaxNode> alreadyflipped,
-										ArrayList<GGAtomMaxNode> flipcandidates,
-										double currentllratio,
-										int depth,
-										int maxDepth,
-										int batchSize,
-										int candidateSampleSize,
-										boolean keepNegative) {
-		num_calls++;
-		if (depth == maxDepth) {
-			if (myggoptions.ggverbose())
-				System.out.println("Max depth reached, return");
-			return currentllratio;
+	private void scoreAtom(GGThread mythread, GGAtomMaxNode atom) {
+		if (scoredQueue.contains(atom))
+			return;
+		callScoring++;
+		atom.setScore(mythread, sampleSizeScoring);
+		scoredQueue.add(atom);
+		rankedAtoms.add(atom);
+		atomsToScore.remove(atom);
+	}
+
+	// The score of an atom is out of date when it or an atom sharing one of its ugas changed value.
+	// It must leave rankedAtoms before its score changes, as the score is the sort key.
+	private void invalidateScores(Collection<GGAtomMaxNode> atoms) {
+		for (GGAtomMaxNode atom : atoms) {
+			if (scoredQueue.remove(atom))
+				rankedAtoms.remove(atom);
+			atomsToScore.add(atom);
 		}
-
-		String depthS = "";
-		for (int i = 0; i < depth; i++) depthS += "\t";
-		if (myggoptions.ggverbose())
-			System.out.println(depthS + "current depth " + depth);
-
-		List<GGAtomMaxNode> scoringPool = new ArrayList<>(flipcandidates);
-		if (candidateSampleSize > 0 && candidateSampleSize < scoringPool.size()) {
-			Collections.shuffle(scoringPool, samplingRng);
-			scoringPool = scoringPool.subList(0, candidateSampleSize);
-			if (myggoptions.ggverbose())
-				System.out.println(depthS + "Scoring subset: " + scoringPool.size() + "/" + flipcandidates.size() + " candidates");
-		}
-
-		for (GGAtomMaxNode mxnode : scoringPool) {
-			if (!scoredQueue.contains(mxnode)) {
-				callScoring++;
-				mxnode.setScore(mythread, sampleSizeScoring);
-				scoredQueue.add(mxnode);
-			}
-		}
-
-//		if (myggoptions.ggverbose())
-//			showMaxAtomFlipScoresBest(scoredQueue);
-
-		List<GGAtomMaxNode> sortedPool = new ArrayList<>(scoringPool);
-		sortedPool.sort(new GGAtomMaxNode_Comparator());
-		ArrayList<GGAtomMaxNode> selected = new ArrayList<>(batchSize);
-		for (GGAtomMaxNode candidate : sortedPool) {
-			if (selected.size() == batchSize) break;
-			if (!alreadyflipped.contains(candidate)) selected.add(candidate);
-		}
-
-		if (selected.isEmpty()) {
-			if (myggoptions.ggverbose()) {
-				System.out.println(depthS + "could not find new candidate(s) for flipping");
-				System.out.println(depthS + "1 returning " + currentllratio);
-			}
-			return currentllratio;
-		}
-
-		if (keepNegative) {
-			for (GGAtomMaxNode sel : selected) {
-				if (sel.getScore() <= 0) {
-					if (myggoptions.ggverbose())
-						System.out.println(depthS + "Selected atom has negative score (" + sel.getScore() + "), returning early.");
-					return currentllratio;
-				}
-			}
-		}
-
-		LinkedHashSet<GGCPMNode> unionUgasSet = new LinkedHashSet<>();
-		for (GGAtomMaxNode sel : selected)
-			for (GGCPMNode u : sel.getAllugas()) unionUgasSet.add(u);
-		ArrayList<GGCPMNode> unionUgas = new ArrayList<>(unionUgasSet);
-
-		double oldll = SmallDouble.log(llnode.evaluate(null, 0, unionUgas, true, false, null));
-		double[] oldvalues = getUgasValues(unionUgas);
-		if (myggoptions.ggverbose()) {
-			System.out.println(depthS + "Old UGAS (union)");
-			System.out.print(depthS);
-			System.out.println(Arrays.toString(oldvalues));
-			System.out.println(depthS + "Flipping batch of " + selected.size() + " atoms:");
-			for (GGAtomMaxNode sel : selected)
-				System.out.println(depthS + "  " + sel.getMyatom() + " -> " + sel.getHighvalue() + " (score=" + sel.getScore() + ")");
-			System.out.println();
-		}
-
-		int[] oldInsts = new int[selected.size()];
-		for (int i = 0; i < selected.size(); i++)
-			oldInsts[i] = selected.get(i).getCurrentInst();
-
-		Iterator<GGAtomMaxNode> it = selected.iterator();
-		while (it.hasNext()) {
-			GGAtomMaxNode sel = it.next();
-			if (sel.getScore() > 0) {
-				sel.setCurrentInst(sel.getHighvalue());
-				sel.reEvaluateUpstreamNoLL(null, false);
-				flipped++;
-			} else
-				it.remove();
-		}
-
-		// invalidate selected atoms + all indicators of affected UGAs
-		Set<GGAtomMaxNode> toInvalidate = new HashSet<>(selected);
-		for (GGCPMNode uga : unionUgas)
-			toInvalidate.addAll(uga.getMaxIndicators());
-		scoredQueue.removeAll(toInvalidate);
-
-		if (windowsize * numchains > 0) {
-			llnode.resetValue(null);
-			llnode.evaluate(null);
-		}
-		double newll = SmallDouble.log(llnode.evaluate(null, 0, unionUgas, true, false, null));
-		double[] newvalues = getUgasValues(unionUgas);
-		if (newll == 0) {
-			if (myggoptions.ggverbose())
-				System.out.println(depthS + "Warning: newll == 0");
-		}
-		currentllratio = currentllratio * (oldll == 0 ? 1.0 : oldll / newll);
-
-		int worstUgasCount = 0;
-		for (int i = 0; i < newvalues.length; i++)
-			if (newvalues[i] < oldvalues[i]) worstUgasCount++;
-
-		if (myggoptions.ggverbose()) {
-			System.out.println(depthS + "New UGAS (union)");
-			System.out.print(depthS);
-			System.out.println(Arrays.toString(newvalues));
-			System.out.println(depthS + "Worst UGAS: " + worstUgasCount + "/" + newvalues.length);
-			System.out.println();
-		}
-
-		if (windowsize * numchains > 0)
-			for (int j = 0; j < windowsize; j++) gibbsSample(mythread);
-		if (numchains > 0 && myggoptions.ggverbose()) {
-			System.out.println(depthS + "New sampled values:");
-			showSumAtomsVals();
-		}
-
-		if (currentllratio > 1 && worstUgasCount == 0) {
-			if (myggoptions.ggverbose())
-				System.out.println(depthS + "2 returning " + currentllratio);
-			return currentllratio;
-		}
-
-		for (GGAtomMaxNode sel : selected) alreadyflipped.add(sel);
-
-		int minind = 0;
-		double minratio = newvalues[0] / oldvalues[0];
-		for (int i = 1; i < newvalues.length; i++) {
-			double r = newvalues[i] / oldvalues[i];
-			if (r < minratio) { minratio = r; minind = i; }
-		}
-		GGCPMNode minuga = unionUgas.get(minind);
-
-		double recsearch = mapSearchRecursiveNewQueue(mythread, alreadyflipped, minuga.getMaxIndicators(), currentllratio, depth + 1, maxDepth, batchSize, candidateSampleSize, keepNegative);
-
-		if (recsearch < 1) {
-			if (myggoptions.ggverbose())
-				System.out.println(depthS + "flipping back batch to old values");
-			for (int i = 0; i < selected.size(); i++) {
-				GGAtomMaxNode sel = selected.get(i);
-				sel.setCurrentInst(oldInsts[i]);
-				sel.reEvaluateUpstream(null);
-				flipped--;
-			}
-			scoredQueue.removeAll(toInvalidate);
-		}
-
-		if (myggoptions.ggverbose())
-			System.out.println(depthS + "3 returning " + recsearch);
-		return recsearch;
 	}
 
 	public double mapSearchRecursiveNew(GGThread mythread,
@@ -2001,8 +1853,7 @@ public class GradientGraphO extends GradientGraph{
 									 int maxDepth,
 									 int batchSize,
 									 int candidateSampleSize,
-									 boolean keepNegative,
-									 Set<GGAtomMaxNode> scoreCache) {
+									 boolean keepNegative) {
 		num_calls++;
 		if (depth == maxDepth) {
 			if (myggoptions.ggverbose())
@@ -2015,38 +1866,42 @@ public class GradientGraphO extends GradientGraph{
 		if (myggoptions.ggverbose())
 			System.out.println(depthS + "current depth " + depth);
 
-		// if candiate is > 0 then score a random subset of size candidateSampleSize
-		List<GGAtomMaxNode> scoringPool = new ArrayList<>(flipcandidates);
-		if (candidateSampleSize > 0 && candidateSampleSize < scoringPool.size()) {
-			Collections.shuffle(scoringPool, samplingRng);
-			scoringPool = scoringPool.subList(0, candidateSampleSize);
-			if (myggoptions.ggverbose())
-				System.out.println(depthS + "Scoring subset: " + scoringPool.size() + "/" + flipcandidates.size() + " candidates");
-		}
-
-		// Score all candidates and build a priority queue
-		PriorityQueue<GGAtomMaxNode> scored_atoms = new PriorityQueue<GGAtomMaxNode>(scoringPool.size(), new GGAtomMaxNode_Comparator());
-		for (GGAtomMaxNode mxnode : scoringPool) {
-			if (!scoreCache.contains(mxnode)) {
-				callScoring++;
-				mxnode.setScore(mythread, sampleSizeScoring);
-				scoreCache.add(mxnode);
+		// The candidates, best score first
+		Collection<GGAtomMaxNode> ranked;
+		if (depth == 0 && candidateSampleSize <= 0) {
+			// all atoms are candidates: only the out-of-date scores are computed again,
+			// rankedAtoms keeps the order
+			for (GGAtomMaxNode mxnode : new ArrayList<>(atomsToScore))
+				scoreAtom(mythread, mxnode);
+			ranked = rankedAtoms;
+		} else {
+			// if candidateSampleSize > 0 then score a random subset of size candidateSampleSize
+			List<GGAtomMaxNode> scoringPool = new ArrayList<>(flipcandidates);
+			if (candidateSampleSize > 0 && candidateSampleSize < scoringPool.size()) {
+				Collections.shuffle(scoringPool, samplingRng);
+				scoringPool = scoringPool.subList(0, candidateSampleSize);
+				if (myggoptions.ggverbose())
+					System.out.println(depthS + "Scoring subset: " + scoringPool.size() + "/" + flipcandidates.size() + " candidates");
 			}
-			// mxnode has been already scored
-			scored_atoms.add(mxnode);
+			for (GGAtomMaxNode mxnode : scoringPool)
+				scoreAtom(mythread, mxnode);
+			List<GGAtomMaxNode> sorted = new ArrayList<>(scoringPool);
+			sorted.sort(new GGAtomMaxNode_Comparator());
+			ranked = sorted;
 		}
 
-		if (myggoptions.ggverbose())
-			showMaxAtomFlipScoresBest(scored_atoms);
+		if (myggoptions.ggverbose() && !ranked.isEmpty()) {
+			GGAtomMaxNode best = ranked.iterator().next();
+			System.out.println("Best atom: " + best.getMyatom() + " score: " + best.getScore());
+		}
 
 		// Select up to batchSize best atoms that are not in alreadyflipped
 		ArrayList<GGAtomMaxNode> selected = new ArrayList<GGAtomMaxNode>(batchSize);
-		PriorityQueue<GGAtomMaxNode> tmpQueue = new PriorityQueue<GGAtomMaxNode>(scored_atoms); // copy to poll safely
-		while (!tmpQueue.isEmpty() && selected.size() < batchSize) {
-			GGAtomMaxNode candidate = tmpQueue.poll();
-			if (!alreadyflipped.contains(candidate)) {
+		for (GGAtomMaxNode candidate : ranked) {
+			if (selected.size() == batchSize)
+				break;
+			if (!alreadyflipped.contains(candidate))
 				selected.add(candidate);
-			}
 		}
 
 		if (selected.isEmpty()) {
@@ -2109,20 +1964,11 @@ public class GradientGraphO extends GradientGraph{
 				it.remove();
 		}
 
-		Set<GGAtomMaxNode> mxSet = new HashSet<>(selected);
-		// collect all the childred of the ugaSet and add to ugaSet
-		for (GGCPMNode uga : unionUgas) {
-			for (GGAtomMaxNode mx2 : uga.getMaxIndicators()) {
-				mxSet.add(mx2);
-			}
-		}
-
-		// invalidate flipped atoms cached score
-		scoreCache.removeIf(node -> {
-			if (selected.contains(node)) return true;
-			if (mxSet.contains(node)) return true;
-			return false;
-		});
+		// the flipped atoms and all the atoms of the affected ugas need a new score
+		Set<GGAtomMaxNode> mxSet = new LinkedHashSet<>(selected);
+		for (GGCPMNode uga : unionUgas)
+			mxSet.addAll(uga.getMaxIndicators());
+		invalidateScores(mxSet);
 
 		// Evaluate new likelihood and values over union
 		if (windowsize * numchains > 0) {
@@ -2186,7 +2032,7 @@ public class GradientGraphO extends GradientGraph{
 		GGCPMNode minuga = unionUgas.get(minind);
 
 		// Recurse using the indicators that can change the worst UGA
-		double recsearch = mapSearchRecursiveNew(mythread, alreadyflipped, minuga.getMaxIndicators(), currentllratio, depth + 1, maxDepth, batchSize, candidateSampleSize, keepNegative, scoreCache);
+		double recsearch = mapSearchRecursiveNew(mythread, alreadyflipped, minuga.getMaxIndicators(), currentllratio, depth + 1, maxDepth, batchSize, candidateSampleSize, keepNegative);
 
 		// If recursive search indicates decrease (recsearch < 1) then roll back flips
 		if (recsearch < 1) {
@@ -2199,20 +2045,7 @@ public class GradientGraphO extends GradientGraph{
 				sel.reEvaluateUpstream(null);
 				flipped--;
 			}
-			// invalidate cached flips
-			Set<GGAtomMaxNode> mxSetN = new HashSet<>(selected);
-			// collect all the childred of the ugaSet and add to ugaSet
-			for (GGCPMNode uga : unionUgas) {
-				for (GGAtomMaxNode mx2 : uga.getMaxIndicators()) {
-					mxSetN.add(mx2);
-				}
-			}
-			// invalidate flipped atoms cached score
-			scoreCache.removeIf(node -> {
-				if (selected.contains(node)) return true;
-				if (mxSetN.contains(node)) return true;
-				return false;
-			});
+			invalidateScores(mxSet);
 		}
 
 		if (myggoptions.ggverbose())
@@ -2402,6 +2235,7 @@ public class GradientGraphO extends GradientGraph{
 		double score = 0;
 		double oldll = 0;
 		int itcount = 0;
+		int failedSteps = 0;
 		flipped = 0;
 		num_calls = 0;
 		double avgMapWrapTime = 0.0;
@@ -2433,7 +2267,9 @@ public class GradientGraphO extends GradientGraph{
 			scoreCache = new HashSet<>();
 //			scoredQueue = new PriorityQueue<>(new GGAtomMaxNode_Comparator());
 			scoredQueue = new HashSet<>();
+			rankedAtoms = new TreeSet<>(new GGAtomMaxNode_Comparator());
 			flip = maxind_as_list();
+			atomsToScore = new LinkedHashSet<>(flip);
 		}
 
 		while (!terminate){
@@ -2449,10 +2285,15 @@ public class GradientGraphO extends GradientGraph{
 
 			if (myggoptions.ggverbose())
 				System.out.println("starting from the top ..." + itcount);
-			evaluateLikelihoodAndPartDerivs(true);
-			oldll=currentLogLikelihood();
+			// The full likelihood is not needed by the lookahead search (alg 2)
+			boolean fullEval = mapSearchAlg != 2 || mode == LEARNANDMAPMODE || windowsize*numchains > 0 || myggoptions.ggverbose();
+			// || itcount % 100 == 0; add this for updating the print
+			if (fullEval) {
+				evaluateLikelihoodAndPartDerivs(true);
+				oldll=currentLogLikelihood();
+				mapCurrentLogLik = oldll;
+			}
 			mapIteration = itcount;
-			mapCurrentLogLik = oldll;
 
 			if (myggoptions.ggverbose())
 				System.out.println("log-likelihood= " + oldll);
@@ -2503,8 +2344,11 @@ public class GradientGraphO extends GradientGraph{
 				}
 			}
 
-			if (score <= 1 && mapSearchAlg == 2)
-				terminate = true;
+			// stop after mapPatience consecutive steps without improvement
+			if (mapSearchAlg == 2) {
+				failedSteps = score <= 1 ? failedSteps + 1 : 0;
+				if (failedSteps >= mapPatience) terminate = true;
+			}
 
 			if (myggoptions.ggverbose() && mapSearchAlg != 2)
 				System.out.println("log-likelihood improvement " + oldll/score);
@@ -3699,6 +3543,10 @@ public void setGnnPy(GnnPy gnnPy) {
 
 	public void setSampleSizeScoring(int sampleSizeScoring) {
 		this.sampleSizeScoring = sampleSizeScoring;
+	}
+
+	public void setMapPatience(int mapPatience) {
+		this.mapPatience = mapPatience;
 	}
 
 	public void setLookaheadSearch(int lookaheadSearch) {
