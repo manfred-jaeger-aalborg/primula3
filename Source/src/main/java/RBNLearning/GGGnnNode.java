@@ -416,8 +416,10 @@ public class GGGnnNode extends GGCPMNode {
                 }
                 case EDGE_ATTR -> {
                     if (argNode.length == 2 && argNode[0] >= 0) {
-                        Integer src = getNodeIndexIfPresent(pftype, argNode[0]);
-                        Integer dst = getNodeIndexIfPresent(pftype, argNode[1]);
+                        // endpoints mapped with the argument types of the edge relation (they differ in hetero GNNs)
+                        BoolRel edgeRel = cpmgnn.edgeRelOf(pftype);
+                        Integer src = getNodeIndexIfPresent(edgeRel.getTypes()[0].getName(), argNode[0]);
+                        Integer dst = getNodeIndexIfPresent(edgeRel.getTypes()[1].getName(), argNode[1]);
                         if (src == null || dst == null) return false;
                         argNode[0] = src;
                         argNode[1] = dst;

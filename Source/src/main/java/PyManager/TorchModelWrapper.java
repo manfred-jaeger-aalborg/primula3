@@ -20,7 +20,7 @@ public class TorchModelWrapper {
     private Map<String, String[]> cachedEdgeRels = null;
 
     private Object[] cachedHomoResult = new Object[2];
-    private Object[] cachedHeteroResult = new Object[1];
+    private Object[] cachedHeteroResult = new Object[2];
     private int lastHeteroHash = 0;
 
     public TorchModelWrapper(String modelName, String modelClassName, SharedInterpreter interpreter) {
@@ -91,7 +91,8 @@ public class TorchModelWrapper {
                         _hetero_device = _get_device(model)
                         model.eval()
 
-                def forward_hetero_fast_(model, flat_x_dict, x_shapes_dict, flat_edge_dict, edge_cols_dict, edge_rels):
+                def forward_hetero_fast_(model, flat_x_dict, x_shapes_dict, flat_edge_dict, edge_cols_dict, edge_rels,
+                                         flat_ea_dict, ea_shapes_dict, with_gradients, target_row=None):
                     global _hetero_device, _hetero_x_tensors, _hetero_ei_tensors
 
                     _init_hetero_device(model)
@@ -127,9 +128,41 @@ public class TorchModelWrapper {
                         else:
                             edge_index_dict[edge_type] = torch.empty((2, 0), dtype=torch.long, device=device)
 
-                    with torch.no_grad():
-                        out = model(x_dict, edge_index_dict)
-                    return out.cpu().numpy()
+                    # edge attributes: keyed by edge relation name, same edge types as edge_index_dict
+                    edge_attr_dict = {}
+                    for key, flat_ea in flat_ea_dict.items():
+                        rows, cols = ea_shapes_dict[key]
+                        src_type, dst_type = edge_rels[key]
+                        edge_attr_dict[(src_type, key, dst_type)] = torch.as_tensor(flat_ea, dtype=torch.float32, device=device).view(rows, cols)
+
+                    def run(xd, ead):
+                        return model(xd, edge_index_dict, ead) if ead else model(xd, edge_index_dict)
+
+                    if not with_gradients:
+                        with torch.no_grad():
+                            out = run(x_dict, edge_attr_dict)
+                        return out.cpu().numpy(), None, None
+
+                    # gradients of the target node's output only, as in forward_single_fast_:
+                    # x_grads[type][c, k, f] = d out[target_row, c] / d x_dict[type][k, f] (same for edge attributes)
+                    if target_row is None or target_row < 0:
+                        raise ValueError("forward_hetero_fast_: gradients need the target row")
+                    with torch.enable_grad():
+                        xg = {k: t.detach().clone().requires_grad_(True) for k, t in x_dict.items()}
+                        eag = {k: t.detach().clone().requires_grad_(True) for k, t in edge_attr_dict.items()}
+                        out = run(xg, eag)
+                        row = out[target_row]
+                        inputs = list(xg.values()) + list(eag.values())
+                        grads = [[] for _ in inputs]
+                        for c in range(row.shape[0]):
+                            g = torch.autograd.grad(row[c], inputs, retain_graph=True, allow_unused=True)
+                            for i, t in enumerate(inputs):
+                                grads[i].append(g[i] if g[i] is not None else torch.zeros_like(t))
+                    grads = [torch.stack(g).cpu().numpy() for g in grads]
+                    nx = len(xg)
+                    x_grads = dict(zip(xg.keys(), grads[:nx]))
+                    ea_grads = {k[1]: g for k, g in zip(eag.keys(), grads[nx:])}   # keyed by edge relation name
+                    return out.detach().cpu().numpy(), x_grads, ea_grads
                 """);
         } catch (JepException e) {
             throw new RuntimeException("Failed to initialize Python environment", e);
@@ -215,21 +248,20 @@ public class TorchModelWrapper {
                 correctBinaryOutput(cachedHomoResult[0], outArray.getDimensions());
 
                 // gradients: [class][row][col], see forward_single_fast_
+                // keys "x/<node type>" and "ea/<edge relation>", as in the hetero case
                 cachedHomoResult[1] = null;  // never keep gradients of an older input
                 if (withgradients) {
                     Map<String, double[][][]> gradsDict = new HashMap<>();
-                    if (pyTuple.get(1) != null) gradsDict.put("x", convertNDArrayTo3D((NDArray) pyTuple.get(1)));
-                    if (pyTuple.get(2) != null) gradsDict.put("ea", convertNDArrayTo3D((NDArray) pyTuple.get(2)));
+                    if (pyTuple.get(1) != null) gradsDict.put("x/" + nodeType, convertNDArrayTo3D((NDArray) pyTuple.get(1)));
+                    if (pyTuple.get(2) != null) gradsDict.put("ea/" + edgeType, convertNDArrayTo3D((NDArray) pyTuple.get(2)));
                     cachedHomoResult[1] = gradsDict;
                 }
 
                 return cachedHomoResult;
 
             } else {
-                if (!edge_attr.isEmpty()) throw new RuntimeException("Edge attributes not implemented for hetero GNNs");
-                if (withgradients)       throw new RuntimeException("Gradients not implemented for hetero GNNs");
-
-                if (curHash == lastHeteroHash && cachedHeteroResult[0] != null) {
+                // reuse only if the cached result has what this call needs
+                if (curHash == lastHeteroHash && cachedHeteroResult[0] != null && (!withgradients || cachedHeteroResult[1] != null)) {
                     return cachedHeteroResult;
                 }
 
@@ -254,17 +286,37 @@ public class TorchModelWrapper {
                     cachedEdgeRels = buildEdgeRelations(gnnInputs);
                 }
 
+                // edge attributes come keyed by node type: python wants them by edge relation
+                Map<String, double[][]> eaByEdgeRel = new HashMap<>();
+                for (TorchInputSpecs spec : gnnInputs)
+                    if (edge_attr.containsKey(spec.getType()))
+                        eaByEdgeRel.put(spec.getEdgeRelation().name(), edge_attr.get(spec.getType()));
+                Object[] flatEAData = flattenXDict(eaByEdgeRel);
+
                 Object pythonResult = modelInterpreter.invoke(
                         "forward_hetero_fast_",
                         modelRef,
                         flatXData[0], flatXData[1],
                         flatEdgeData[0], flatEdgeData[1],
-                        cachedEdgeRels
+                        cachedEdgeRels,
+                        flatEAData[0], flatEAData[1],
+                        withgradients, targetRow
                 );
 
-                NDArray outArray = (NDArray) pythonResult;
-                cachedHeteroResult[0] = convertNDArrayTo2D(outArray);
+                List<Object> pyTuple = (List<Object>) pythonResult;
+                cachedHeteroResult[0] = convertNDArrayTo2D((NDArray) pyTuple.get(0));
                 lastHeteroHash = curHash;
+
+                // gradients: [class][row][col] per node type and per edge relation
+                cachedHeteroResult[1] = null;
+                if (withgradients) {
+                    Map<String, double[][][]> gradsDict = new HashMap<>();
+                    for (Map.Entry<String, Object> e : ((Map<String, Object>) pyTuple.get(1)).entrySet())
+                        gradsDict.put("x/" + e.getKey(), convertNDArrayTo3D((NDArray) e.getValue()));
+                    for (Map.Entry<String, Object> e : ((Map<String, Object>) pyTuple.get(2)).entrySet())
+                        gradsDict.put("ea/" + e.getKey(), convertNDArrayTo3D((NDArray) e.getValue()));
+                    cachedHeteroResult[1] = gradsDict;
+                }
 
                 return cachedHeteroResult;
             }

@@ -990,6 +990,9 @@ combineClauses.add(tri);
 combineClausesType.add(combineClauses);
                 tti.addCombine(typeDict, combineClauses);
                 typeDict = "";
+                // the next TYPEDICT block starts without EDGEGRAPH / EDGEATTR
+                tk2 = null;
+                edgeAttrs = new ArrayList<>();
       if (jj_2_81(3)) {
         ;
       } else {

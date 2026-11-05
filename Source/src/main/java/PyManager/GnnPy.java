@@ -591,7 +591,7 @@ public class GnnPy {
 
             // Node attribute gradients
             ArrayList<Rel> nodeAttrs = (ArrayList<Rel>) spec.getNodeAttributes();
-            double[][][] xGrads = resGrads.get("x");
+            double[][][] xGrads = resGrads.get("x/" + pftype);
             if (xGrads != null && nodeAttrs != null) {
                 int[] startIndices = computeGradStartIndices(nodeAttrs, oneHot);
                 for (int pfIdx = 0; pfIdx < nodeAttrs.size(); pfIdx++) {
@@ -608,7 +608,7 @@ public class GnnPy {
 
             // edge attribute gradients
             ArrayList<Rel> edgeAttrs = (ArrayList<Rel>) spec.getEdgeAttributes();
-            double[][][] eaGrads = resGrads.get("ea");
+            double[][][] eaGrads = resGrads.get("ea/" + spec.getEdgeRelation().name());
             ArrayList<ArrayList<Integer>> edgeList = ggcnn.getEdgeDict().get(spec.getEdgeRelation().name());
             if (eaGrads != null && edgeAttrs != null && edgeList != null && edgeList.size() >= 2) {
                 int[] startIndices = computeGradStartIndices(edgeAttrs, oneHot);

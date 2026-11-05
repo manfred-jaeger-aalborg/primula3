@@ -333,7 +333,7 @@ public class CatGnn extends CPModel {
                         List<int[]> argNodes = resolveEdgeAttrArgIds(ground, tip, sub);
                         if (argNodes == null) continue;
 
-                        if (!remapEdgeAttrToCompact(argNodes, pftype, nodeMappingByType))
+                        if (!remapEdgeAttrToCompact(argNodes, edgeRelOf(pftype), nodeMappingByType))
                             continue;
 
                         double val = evalGroundPf(ground, A, inst, vars, tuple, gradindx, useCurrentCvals, useCurrentPvals, mapatoms, useCurrentMvals, evaluated, params, returntype, valonly, profiler);
@@ -689,12 +689,20 @@ public class CatGnn extends CPModel {
      * Returns {@code false} if either endpoint is absent from the subgraph.
      * Mirrors the {@code EDGE_ATTR} branch of {@code GGGnnNode.remapToCompactIndices}.
      */
-    private static boolean remapEdgeAttrToCompact(List<int[]> argNodes, String pftype, Map<String, Map<Integer, Integer>> nodeMapping) {
+    /** The EDGEGRAPH relation of the TYPEDICT block of pftype */
+    public BoolRel edgeRelOf(String pftype) {
+        for (TorchInputSpecs spec : gnnInputs)
+            if (spec.getType().equals(pftype)) return spec.getEdgeRelation();
+        throw new RuntimeException("No TYPEDICT block for type " + pftype);
+    }
+
+    // the endpoints are mapped with the argument types of the edge relation (they differ in hetero GNNs)
+    private static boolean remapEdgeAttrToCompact(List<int[]> argNodes, BoolRel edgeRel, Map<String, Map<Integer, Integer>> nodeMapping) {
 
         for (int[] argNode : argNodes) {
             if (argNode.length == 2 && argNode[0] >= 0) {
-                Integer src = lookupOrNull(nodeMapping, pftype, argNode[0]);
-                Integer dst = lookupOrNull(nodeMapping, pftype, argNode[1]);
+                Integer src = lookupOrNull(nodeMapping, edgeRel.getTypes()[0].getName(), argNode[0]);
+                Integer dst = lookupOrNull(nodeMapping, edgeRel.getTypes()[1].getName(), argNode[1]);
                 if (src == null || dst == null) return false;
                 argNode[0] = src;
                 argNode[1] = dst;
@@ -1150,8 +1158,8 @@ public class CatGnn extends CPModel {
                             }
                         } else {
                             // Map raw node ids to compact indices, then find edge row
-                            Integer compactSrc = lookupOrNull(subCatGnn.nodeMappingByType, pftype, endpoints[0]);
-                            Integer compactDst = lookupOrNull(subCatGnn.nodeMappingByType, pftype, endpoints[1]);
+                            Integer compactSrc = lookupOrNull(subCatGnn.nodeMappingByType, spec.getEdgeRelation().getTypes()[0].getName(), endpoints[0]);
+                            Integer compactDst = lookupOrNull(subCatGnn.nodeMappingByType, spec.getEdgeRelation().getTypes()[1].getName(), endpoints[1]);
                             if (compactSrc == null || compactDst == null) continue;
 
                             int edgeRow = findEdgeRow(edge_dict, edgeKey, compactSrc, compactDst);

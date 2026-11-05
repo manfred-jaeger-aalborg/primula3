@@ -892,6 +892,9 @@ CatGnn ReadCatGnn(RBNReader3.ParsedTypedAtom parsedat) throws RBNIllegalArgument
                 combineClausesType.add(combineClauses);
                 tti.addCombine(typeDict, combineClauses);
                 typeDict = "";
+                // the next TYPEDICT block starts without EDGEGRAPH / EDGEATTR
+                tk2 = null;
+                edgeAttrs = new ArrayList<>();
             }
     )+
 
