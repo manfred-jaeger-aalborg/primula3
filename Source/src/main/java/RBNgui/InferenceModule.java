@@ -347,6 +347,13 @@ public class InferenceModule implements GradientGraphOptions {
 		this.mapSearchAlg = 2;
 	}
 
+	/** The ground Bayesian network of the last startSampleThread (null before), e.g. for PFNetwork.writeDot */
+	private PFNetwork lastPFNetwork;
+
+	public PFNetwork getPFNetwork() {
+		return lastPFNetwork;
+	}
+
 	public SampleThread startSampleThread(){
 		sampling = true;
 		PFNetwork pfn = null;
@@ -364,6 +371,7 @@ public class InferenceModule implements GradientGraphOptions {
 			pfn = constructor.constructPFNetwork(myprimula.evidencemode,
 					Primula.OPTION_QUERY_SPECIFIC,
 					myprimula.isolatedzeronodesmode);
+			lastPFNetwork = pfn;
 			pfn.prepareForSampling(sampleordmode,
 					adaptivemode,
 					samplelogmode,

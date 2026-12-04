@@ -721,6 +721,55 @@ public class PFNetwork{
 				((ComplexPFNetworkNode)allnodes.elementAt(i)).sEval(A);
 	}
 
+	/**
+	 * Writes the ground Bayesian network sampled by MCMC in the Graphviz DOT format: one node per
+	 * ground atom (named with the object names of A), an arrow from each parent to its child.
+	 * Query atoms are blue boxes, evidence atoms green (with their value), sampled atoms plain ellipses.
+	 * View it with: dot -Tpdf bn.dot -o bn.pdf
+	 */
+	public void writeDot(File out, RelStruc A, Map<Rel,GroundAtomList> queryatoms) throws IOException {
+		Map<BNNode,Integer> ids = new IdentityHashMap<>();
+		for (int i = 0; i < allnodes.size(); i++)
+			ids.put((BNNode)allnodes.elementAt(i), i);
+		StringBuilder sb = new StringBuilder("digraph PFNetwork {\n  rankdir=LR;\n  node [fontsize=10];\n");
+		for (int i = 0; i < allnodes.size(); i++) {
+			PFNetworkNode n = (PFNetworkNode)allnodes.elementAt(i);
+			GroundAtom at = n.myatom();
+			// object arguments by name, Integer arguments (e.g. time steps) as numbers
+			Type[] types = at.rel().getTypes();
+			int[] args = at.args();
+			StringBuilder name = new StringBuilder(at.rel().name()).append("(");
+			for (int k = 0; k < args.length; k++)
+				name.append(k > 0 ? "," : "")
+						.append(types[k] instanceof TypeInteger ? String.valueOf(args[k]) : A.nameAt(args[k]));
+			String label = name.append(")").toString();
+			String style = "shape=ellipse";
+			GroundAtomList gal = queryatoms == null ? null : queryatoms.get(at.rel());
+			if (n.instantiated != -1) {
+				label += " = " + at.rel().get_String_val(n.instantiated);
+				style = "shape=ellipse, style=filled, fillcolor=\"#c7e9c0\"";
+			}
+			if (gal != null && gal.contains(at))
+				style = "shape=box, style=filled, fillcolor=\"#c6dbef\"";
+			sb.append("  n").append(i).append(" [label=\"").append(label.replace("\"", "'"))
+					.append("\", ").append(style).append("];\n");
+		}
+		int edges = 0;
+		for (int i = 0; i < allnodes.size(); i++)
+			for (BNNode p : ((BNNode)allnodes.elementAt(i)).parents) {
+				Integer pi = ids.get(p);
+				if (pi != null) {
+					sb.append("  n").append(pi).append(" -> n").append(i).append(";\n");
+					edges++;
+				}
+			}
+		sb.append("}\n");
+		try (Writer w = new FileWriter(out)) {
+			w.write(sb.toString());
+		}
+		System.out.println("Bayesian network (" + allnodes.size() + " nodes, " + edges + " edges) written to " + out);
+	}
+
 	public void setGnnPy(GnnPy gnnPy) {
 		this.gnnPy = gnnPy;
 	}

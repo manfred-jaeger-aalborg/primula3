@@ -50,8 +50,17 @@ import java.util.*;
  */
 public class PrimulaSession {
 
-	/** Marginal distribution of one query atom estimated by MCMC; tuple holds the element indices of args */
-	public record McmcResult(Rel rel, int[] tuple, String[] args, String[] values, double[] probs, double[] variances) {
+	/**
+	 * Marginal distribution of one query atom estimated by MCMC; tuple holds the element indices of args.
+	 * samples and weight describe the whole run: the number of samples drawn and their average weight.
+	 */
+	/**
+	 * One query atom of an MCMC run. networkSeconds / samplingSeconds: the time of the run's inference, the same on every
+	 * result of a run: building the ground Bayesian network (and preparing it for sampling), then sampling. Neither
+	 * includes the JVM start, parsing the model or loading Python (Jep) and a torch model, which happen before.
+	 */
+	public record McmcResult(Rel rel, int[] tuple, String[] args, String[] values, double[] probs, double[] variances,
+							 int samples, double weight, double networkSeconds, double samplingSeconds) {
 		public String atom() { return atomString(rel, args); }
 	}
 
@@ -275,8 +284,10 @@ public class PrimulaSession {
 		flushQueries();
 		Messages messages = new Messages();
 		SampleThread st;
+		long start = System.nanoTime(), built, done;
 		try {
-			st = im.startSampleThread();
+			st = im.startSampleThread();   // builds the network, then starts sampling
+			built = System.nanoTime();
 			long deadline = deadline(maxSeconds);
 			long next = System.currentTimeMillis() + 1000;
 			while (st.isAlive() && st.getNumsamp() < numSamples && System.currentTimeMillis() < deadline) {
@@ -289,6 +300,7 @@ public class PrimulaSession {
 			// let the thread write its final update before stopSampleThread closes the log file
 			st.setRunning(false);
 			st.join();
+			done = System.nanoTime();
 			im.stopSampleThread();
 		} catch (RuntimeException | InterruptedException e) {
 			messages.fail();
@@ -310,11 +322,28 @@ public class PrimulaSession {
 			String[] values = valueNames(rel);
 			for (int i = 0; i < gal.size(); i++) {
 				int[] tuple = gal.atomAt(i).args();
-				results.add(new McmcResult(rel, tuple, argNames(rel, tuple), values, probs[i], vars[i]));
+				results.add(new McmcResult(rel, tuple, argNames(rel, tuple), values, probs[i], vars[i],
+						sp.getSize(), sp.getWeight(), (built - start) / 1e9, (done - built) / 1e9));
 			}
 		}
 		System.out.println("MCMC samples drawn: " + sp.getSize() + ", average sample weight: " + sp.getWeight());
+		System.out.println(String.format(Locale.ROOT, "MCMC time: network %.3f s, sampling %.3f s "
+				+ "(without start-up, model parsing and Python / torch model loading)", (built - start) / 1e9, (done - built) / 1e9));
+		if (bayesNetDot != null && im.getPFNetwork() != null) {
+			try {
+				im.getPFNetwork().writeDot(bayesNetDot, structure(), im.getQueryatoms());
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		}
 		return results;
+	}
+
+	private File bayesNetDot;
+
+	/** If dot is set, runMCMC writes the ground Bayesian network it sampled to this file in the Graphviz DOT format */
+	public void setBayesNetDot(File dot) {
+		bayesNetDot = dot;
 	}
 
 	private File gradientGraphDot;
@@ -617,11 +646,14 @@ public class PrimulaSession {
 
 	public static void writeMcmcCSV(List<McmcResult> results, File out) throws IOException {
 		try (PrintWriter w = new PrintWriter(new FileWriter(out))) {
-			w.println("relation,args,value,probability,variance");
+			// samples / weight: number of MCMC samples drawn and their average weight; network_seconds / sampling_seconds:
+			// the time of the inference (McmcResult); all four are the same for every row of a run
+			w.println("relation,args,value,probability,variance,samples,weight,network_seconds,sampling_seconds");
 			for (McmcResult r : results)
 				for (int v = 0; v < r.values().length; v++)
 					w.println(r.rel().name() + "," + csvQuote(String.join(",", r.args())) + "," + csvQuote(r.values()[v])
-							+ "," + r.probs()[v] + "," + r.variances()[v]);
+							+ "," + r.probs()[v] + "," + r.variances()[v] + "," + r.samples() + "," + r.weight()
+							+ "," + r.networkSeconds() + "," + r.samplingSeconds());
 		}
 	}
 

@@ -187,10 +187,16 @@ public class PrimulaCLI {
 		@Option(names = "--log-file", description = "Write the log to this file (default: the console)")
 		File logFile;
 
+		@Option(names = "--bn-dot", paramLabel = "FILE",
+				description = "Write the ground Bayesian network sampled by MCMC (query-specific: the query atoms, "
+						+ "the evidence and their ancestors) in the Graphviz DOT format")
+		File bnDot;
+
 		@Override
 		public Integer call() throws Exception {
 			PrimulaSession s = model.open();
 			query.addTo(s);
+			if (bnDot != null) s.setBayesNetDot(bnDot);
 			var im = s.inference();
 			if (order == Order.ripple && adaptive)
 				throw new IllegalArgumentException("--adaptive works with the forward order only");
