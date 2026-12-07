@@ -17,6 +17,19 @@ Java implementation of Relational Bayesian Networks
 
 For integration with PyTorch Geometric, see the separate documentation in `Examples/WaterPollution`
 
+### Command line
+
+The same `primula.jar` also runs inference and learning from the command line, without the GUI:
+
+```bash
+java -jar primula.jar mcmc  --rbn model.rbn --rdef data.rdef -q "Q(*)" -n 10000
+java -jar primula.jar map   --rbn model.rbn --rdef data.rdef -q "Q(*)" --restarts 5 -o map.csv
+java -jar primula.jar learn --rbn model.rbn --rdef data.rdef -o params.txt
+java -jar primula.jar --help
+```
+
+See [Doc/CLI.md](Doc/CLI.md) for all commands and options, and `Examples/CLI` for a small example to start with.
+
 ### Compiling Primula from Source
 
  **Gradle** can be used to compile Primula and manage external dependencies such as **Dom4J** and **JEP**.  
