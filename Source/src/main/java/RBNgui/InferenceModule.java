@@ -356,6 +356,10 @@ public class InferenceModule implements GradientGraphOptions {
 
 	public SampleThread startSampleThread(){
 		sampling = true;
+		// clear GNN outputs cached in possible earlier runs
+		for (int i=0; i<myprimula.rbn.prelements().length; i++)
+			if (myprimula.rbn.cpmod_prelements_At(i) instanceof CatGnn gnn && gnn.getGnnPy() != null)
+				gnn.getGnnPy().clearOutputCache();
 		PFNetwork pfn = null;
 		if (!noLog()){
 			if (logfilename != "")

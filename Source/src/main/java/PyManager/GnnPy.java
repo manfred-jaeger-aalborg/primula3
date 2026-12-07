@@ -195,6 +195,16 @@ public class GnnPy {
     // One layout object per CatGnn
     private final Map<CatGnn, GnnLayout> layoutCache = new IdentityHashMap<>();
 
+    /** Outputs of evaluate_gnnHetero by input: sampling meets the same small input graphs again and again.
+     *  At most OUTPUT_CACHE_SIZE entries, the least recently used one goes first */
+    private static final int OUTPUT_CACHE_SIZE = 20000;
+    private final Map<InputKey, double[][]> outputCache = new LinkedHashMap<>(1024, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<InputKey, double[][]> eldest) {
+            return size() > OUTPUT_CACHE_SIZE;
+        }
+    };
+
     private GnnLayout getLayout(CatGnn cpmGnn) {
         return layoutCache.computeIfAbsent(cpmGnn, GnnLayout::new);
     }
@@ -1445,15 +1455,77 @@ public class GnnPy {
         if (!valonly)
             throw new RuntimeException("Not implemented. Use evaluate_gnnGradients instead. Try with Gradient Graph");
 
-        Object[] result = inferModelHetero(xdict, edgedict, edgeattrdict, cpmGnn.getGnnInputs(), cpmGnn.getGnnId(), true, null).clone();
+        // the output of all nodes of the input graph, computed once per distinct input (see outputCache)
+        InputKey key = new InputKey(xdict, edgedict, edgeattrdict);
+        double[][] rows = outputCache.get(key);
+        if (rows == null) {
+            rows = (double[][]) inferModelHetero(xdict, edgedict, edgeattrdict, cpmGnn.getGnnInputs(), cpmGnn.getGnnId(), true, null)[0];
+            outputCache.put(key, rows);
+        }
 
         String outType = cpmGnn.getOutTypes()[0].getName();
         int nodeIndex = (cpmGnn.getArguments().equals("[]") || cpmGnn.getArguments().equals("")) ? 0 : cpmGnn.getNodeIndexIfPresent(outType, Integer.parseInt(cpmGnn.getArguments()[0].argEval()));
         if (nodeIndex == -1) {
             throw new RuntimeException("Could not find node of type " + outType + " with index " + cpmGnn.getArguments() + " maybe you forgot to add the type to the probability definition of the GNN! pf([type] arg, ...) = ");
         }
-        result[0] = ((Object[]) result[0])[nodeIndex];
-        return result;
+        return new Object[]{rows[nodeIndex].clone(), null};
+    }
+
+    // Empties the output cache of evaluate_gnnHetero
+    public void clearOutputCache() {
+        outputCache.clear();
+    }
+
+    /**
+     * The inputs of one forward pass, compared by content. evaluate_gnnHetero gets fresh copies of the
+     * matrices on every call (CatGnn.evalSample) that are not changed afterwards, so they are kept as they are.
+     */
+    private static final class InputKey {
+        private final Map<String, double[][]> x;
+        private final Map<String, ArrayList<ArrayList<Integer>>> edges;
+        private final Map<String, double[][]> edgeAttr;
+        private final int hash;
+
+        InputKey(Map<String, double[][]> x, Map<String, ArrayList<ArrayList<Integer>>> edges, Map<String, double[][]> edgeAttr) {
+            this.x = x;
+            this.edges = edges;
+            this.edgeAttr = edgeAttr;
+            this.hash = Objects.hash(matrixHash(x), edges, matrixHash(edgeAttr));
+        }
+
+        /* Not Arrays.deepHashCode: the hash of 1.0 is a multiple of 2^20, so for 0/1 matrices only 12 bits vary */
+        private static int matrixHash(Map<String, double[][]> m) {
+            int h = 0;
+            for (Map.Entry<String, double[][]> e : m.entrySet()) {
+                int hm = e.getKey().hashCode();
+                for (double[] row : e.getValue())
+                    for (double v : row)
+                        hm = 31 * hm + Integer.rotateLeft(Double.hashCode(v), 12);
+                h += hm;
+            }
+            return h;
+        }
+
+        private static boolean matricesEqual(Map<String, double[][]> a, Map<String, double[][]> b) {
+            if (!a.keySet().equals(b.keySet()))
+                return false;
+            for (Map.Entry<String, double[][]> e : a.entrySet())
+                if (!Arrays.deepEquals(e.getValue(), b.get(e.getKey())))
+                    return false;
+            return true;
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof InputKey k))
+                return false;
+            return hash == k.hash && edges.equals(k.edges) && matricesEqual(x, k.x) && matricesEqual(edgeAttr, k.edgeAttr);
+        }
     }
 
     /**

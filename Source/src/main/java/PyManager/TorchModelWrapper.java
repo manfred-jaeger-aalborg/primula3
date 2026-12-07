@@ -12,7 +12,13 @@ public class TorchModelWrapper {
 
     private Object modelRef;
 
-    private int lastFlattenHash = 0;
+    /* A copy of the inputs of the last forward pass that succeeded (null: none): its flattened inputs and
+     * its result are reused only for exactly the same inputs. Comparing hashes alone is not enough: the
+     * hashes of the 0/1 input matrices often collide. */
+    private Map<String, double[][]> lastXDict = null;
+    private Map<String, ArrayList<ArrayList<Integer>>> lastEdgeDict = null;
+    private Map<String, double[][]> lastEdgeAttr = null;
+    private Integer lastTargetRow = null;
     private Map<String, float[]> cachedFlatXDict = null;
     private Map<String, int[]> cachedXShapeDict = null;
     private Map<String, int[]> cachedFlatEdgeDict = null;
@@ -21,7 +27,6 @@ public class TorchModelWrapper {
 
     private Object[] cachedHomoResult = new Object[2];
     private Object[] cachedHeteroResult = new Object[2];
-    private int lastHeteroHash = 0;
 
     public TorchModelWrapper(String modelName, String modelClassName, SharedInterpreter interpreter) {
         this.modelName = modelName;
@@ -177,21 +182,49 @@ public class TorchModelWrapper {
         }
     }
 
-    private static int hashMatrixDict(Map<String, double[][]> dict) {
-        int h = 0;
-        for (double[][] m : dict.values()) {
-            h = 31 * h + Arrays.deepHashCode(m);
-        }
-        return h;
+    private boolean sameAsLast(Map<String, double[][]> xDict, Map<String, ArrayList<ArrayList<Integer>>> edgeDict,
+                               Map<String, double[][]> edgeAttr, Integer targetRow) {
+        return lastXDict != null && Objects.equals(targetRow, lastTargetRow) && edgeDict.equals(lastEdgeDict)
+                && matricesEqual(xDict, lastXDict) && matricesEqual(edgeAttr, lastEdgeAttr);
     }
 
-    private static int hashEdgeDict(Map<String, ArrayList<ArrayList<Integer>>> dict) {
-        int h = 0;
-        for (ArrayList<ArrayList<Integer>> edges : dict.values()) {
-            if (edges == null || edges.isEmpty()) continue;
-            h = 31 * h + edges.hashCode();
+    private static boolean matricesEqual(Map<String, double[][]> a, Map<String, double[][]> b) {
+        if (!a.keySet().equals(b.keySet()))
+            return false;
+        for (Map.Entry<String, double[][]> e : a.entrySet())
+            if (!Arrays.deepEquals(e.getValue(), b.get(e.getKey())))
+                return false;
+        return true;
+    }
+
+    /** copies, since a caller may change its matrices in place before the next call */
+    private void rememberInput(Map<String, double[][]> xDict, Map<String, ArrayList<ArrayList<Integer>>> edgeDict,
+                               Map<String, double[][]> edgeAttr, Integer targetRow) {
+        lastXDict = copyMatrices(xDict);
+        lastEdgeDict = new HashMap<>();
+        for (Map.Entry<String, ArrayList<ArrayList<Integer>>> e : edgeDict.entrySet()) {
+            ArrayList<ArrayList<Integer>> edges = null;
+            if (e.getValue() != null) {
+                edges = new ArrayList<>();
+                for (ArrayList<Integer> l : e.getValue())
+                    edges.add(new ArrayList<>(l));
+            }
+            lastEdgeDict.put(e.getKey(), edges);
         }
-        return h;
+        lastEdgeAttr = copyMatrices(edgeAttr);
+        lastTargetRow = targetRow;
+    }
+
+    private static Map<String, double[][]> copyMatrices(Map<String, double[][]> src) {
+        Map<String, double[][]> copy = new HashMap<>();
+        for (Map.Entry<String, double[][]> e : src.entrySet()) {
+            double[][] m = e.getValue();
+            double[][] c = m == null ? null : new double[m.length][];
+            for (int i = 0; c != null && i < m.length; i++)
+                c[i] = m[i] == null ? null : m[i].clone();
+            copy.put(e.getKey(), c);
+        }
+        return copy;
     }
 
     public synchronized Object[] forward(Map<String, double[][]> xDict,
@@ -201,8 +234,8 @@ public class TorchModelWrapper {
                                          boolean withgradients, Integer targetRow) {
 
         // targetRow: row of x whose output the gradients are taken of (only used when withgradients)
-        int curHash = Objects.hash(hashMatrixDict(xDict), hashEdgeDict(edgeDict), hashMatrixDict(edge_attr), targetRow);
-        boolean reuseFlat = (curHash == lastFlattenHash);
+        boolean reuseFlat = sameAsLast(xDict, edgeDict, edge_attr, targetRow);
+        lastXDict = null;  // remembered again only if this forward pass succeeds
 
         try {
             if (xDict.size() == 1) {
@@ -217,6 +250,7 @@ public class TorchModelWrapper {
 
                 // reuse only if the cached result has what this call needs
                 if (reuseFlat && cachedHomoResult[0] != null && (!withgradients || cachedHomoResult[1] != null)) {
+                    rememberInput(xDict, edgeDict, edge_attr, targetRow);
                     return cachedHomoResult;
                 }
 
@@ -234,8 +268,6 @@ public class TorchModelWrapper {
                     flatEA = flattenMatrix(eaData);
                     eaShape = new int[]{eaData.length, eaData.length > 0 ? eaData[0].length : 0};
                 }
-
-                lastFlattenHash = curHash;
 
                 Object pythonResult = modelInterpreter.invoke(
                         "forward_single_fast_",
@@ -257,11 +289,13 @@ public class TorchModelWrapper {
                     cachedHomoResult[1] = gradsDict;
                 }
 
+                rememberInput(xDict, edgeDict, edge_attr, targetRow);
                 return cachedHomoResult;
 
             } else {
                 // reuse only if the cached result has what this call needs
-                if (curHash == lastHeteroHash && cachedHeteroResult[0] != null && (!withgradients || cachedHeteroResult[1] != null)) {
+                if (reuseFlat && cachedHeteroResult[0] != null && (!withgradients || cachedHeteroResult[1] != null)) {
+                    rememberInput(xDict, edgeDict, edge_attr, targetRow);
                     return cachedHeteroResult;
                 }
 
@@ -278,7 +312,6 @@ public class TorchModelWrapper {
                     cachedXShapeDict  = (Map<String, int[]>)      flatXData[1];
                     cachedFlatEdgeDict= (Map<String, int[]>)      flatEdgeData[0];
                     cachedEdgeCounts  = (Map<String, Integer>)    flatEdgeData[1];
-                    lastFlattenHash   = curHash;
                 }
 
                 // Edge relations never change: build once and reuse
@@ -305,7 +338,6 @@ public class TorchModelWrapper {
 
                 List<Object> pyTuple = (List<Object>) pythonResult;
                 cachedHeteroResult[0] = convertNDArrayTo2D((NDArray) pyTuple.get(0));
-                lastHeteroHash = curHash;
 
                 // gradients: [class][row][col] per node type and per edge relation
                 cachedHeteroResult[1] = null;
@@ -318,6 +350,7 @@ public class TorchModelWrapper {
                     cachedHeteroResult[1] = gradsDict;
                 }
 
+                rememberInput(xDict, edgeDict, edge_attr, targetRow);
                 return cachedHeteroResult;
             }
 
